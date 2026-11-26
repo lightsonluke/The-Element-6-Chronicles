@@ -21,7 +21,7 @@ for (const id of Object.keys(V2MOVES)) for (const sl of SLOTS) {
   }
   const isRc = sl === 'rc';
   if (nan) { console.log('NAN', id, sl); bad++; }
-  if (isRc && activeFrames && id !== 'g2_itto' && id !== 'purple') { console.log('RC HAS HITBOX', id); bad++; }
+  if (isRc && !activeFrames) { console.log('RC HAS NO HITBOX', id); bad++; }  // recoveries now carry a real hitbox by design
   if (!isRc && !m.gp && activeFrames < 1) { console.log('NO ACTIVE SHAPES', id, sl); bad++; }
   if (m.stages && !isRc) for (let i = 0; i < m.stages.length; i++) if (!stagesSeen.has(i)) { console.log('STAGE NEVER LIVE', id, sl, i); bad++; }
   const b = (!m.gp && !isRc) ? activeBounds(m) : null;

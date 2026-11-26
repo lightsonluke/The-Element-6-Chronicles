@@ -90,9 +90,16 @@ export function mvTick(fighter) {
     }
     for (let i = 0; i < m.drive.length; i++) {
       const d = m.drive[i]; if (S.pc < d.at[0] || S.pc >= d.at[1]) continue;
-      if (d.vx !== undefined) {
+      if (d.dir) {                                           // real, continuously-steerable recovery: direction comes from the held stick each frame
+        let dx = fighter.diX || 0, dy = fighter.diY || 0;
+        const maxDown = d.maxDown ?? 0.25; if (dy > maxDown) dy = maxDown;            // never lets you steer straight into the blast zone
+        if (Math.abs(dx) < 0.08 && dy > -0.08) { dx = 0; dy = -0.8; }                  // neutral stick: default straight up
+        const L = Math.hypot(dx, dy) || 1;
+        fighter.vx = (dx / L) * d.vx; fighter.vy = (dy / L) * d.vx - (d.lift || 0);
+        fighter.facing = dx !== 0 ? Math.sign(dx) : fighter.facing;
+      } else if (d.vx !== undefined) {
         let vxd = face * d.vx;
-        if (d.toStage) { const dxs = (fighter._mvStageW || 1280) / 2 - fighter.x; vxd = Math.abs(dxs) < 40 ? 0 : Math.sign(dxs) * d.vx; }   // recovery always heads for the stage, never away
+        if (d.toStage) { const dxs = (fighter._mvStageW || 1280) / 2 - fighter.x; vxd = Math.abs(dxs) < 40 ? 0 : Math.sign(dxs) * d.vx; }   // fallback: heads for the stage, never away
         fighter.vx = vxd * (fighter.grounded ? 1.14 : 1);
       }
       if (d.vy !== undefined && !S.did[i]) { S.did[i] = 1; fighter.vy = m.slot === 'rc' ? Math.max(-14, d.vy * 1.25) : d.vy; fighter.grounded = false; }

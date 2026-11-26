@@ -29,7 +29,7 @@ export function buildMove(charId, slot) {
     if (el.k === 'col' && (slot === 'uh')) return { ...el, y1: Math.max(el.y1, -160) };
     return el; }) : def.fx;
   m = { id: key, charId, slot, arch: rec.arch, fr: rec.fr.slice(), dmg: rec.dmg, mods: rec.mods, skin: rc.skin, col: rc.col, reach: rc.reach, name: rc.name,
-    keys: def.keys, fx, drive: def.drive || [], stages: def.stages || null, gp: !!def.gp, tell: def.tell || null, marks: def.marks || null, decoys: def.decoys || null, phys: !!def.phys, grab: def.grab || null, hit: def.hit || null, counter: def.counter || null, toStage: !!def.toStage, moveName: cm ? cm.name : null, ghost: def.ghost || null, tp: def.tp || null, total: rec.fr[0] + rec.fr[1] + rec.fr[2], def };
+    keys: def.keys, fx, drive: def.drive || [], stages: def.stages || null, gp: !!def.gp, tell: def.tell || null, marks: def.marks || null, decoys: def.decoys || null, phys: !!def.phys, grab: def.grab || null, hit: def.hit || null, counter: def.counter || null, toStage: !!def.toStage, dirDrive: !!def.dirDrive, burstSkin: def.burstSkin || null, moveName: cm ? cm.name : null, ghost: def.ghost || null, tp: def.tp || null, total: rec.fr[0] + rec.fr[1] + rec.fr[2], def };
   cache.set(key, m);
   return m;
 }

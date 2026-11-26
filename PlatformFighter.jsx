@@ -53,31 +53,12 @@ const MAP_PLATFORMS = {
   basic: [
     { x: 40, y: 620, w: 1200, h: 48 },
   ],
-  // Silver's Mansion — all colliders are invisible. Coordinates below are
-  // mapped from the supplied collision-guide PNGs at the same scale as the
-  // clean artwork drawn by renderer.js (the guide images are never rendered).
   silvermansion: [
-    // Main floor: one invisible solid rectangle. Its top edge follows the
-    // supplied guide. The underside collision is shortened to 101px (about one-third
-    // of its former 302px depth); the separate side-wall extent is retained through
-    // _collisionBottom so the left and right sides still reach the platform's base.
-    // This keeps top, side and underside collision invisible and gap-free.
-    { x: 97, y: 570, w: 1118, h: 101, _collisionBottom: 872, _forceSolid: true, _silverMansionMain: true, _visualX: 40, _visualW: 1200, _visualY: 570 },
-
-    // Ornamental bridge: three independent one-way/drop-through sections.
-    // Outer decks are thicker/higher; the narrow center span has its own
-    // lower top edge, so it does not inherit the outer sections' collision.
-    { x: 266, y: 404, w: 233, h: 8, _silverMansionDropthrough: true, _silverMansionDropSection: 'left', _visualX: 250, _visualW: 780, _visualY: 410 },
-    { x: 499, y: 418, w: 282, h: 8, _silverMansionDropthrough: true, _silverMansionDropSection: 'center', _visualX: 250, _visualW: 780, _visualY: 410 },
-    { x: 781, y: 404, w: 229, h: 8, _silverMansionDropthrough: true, _silverMansionDropSection: 'right', _visualX: 250, _visualW: 780, _visualY: 410 },
-
-    // Tall stone wall: moved far to the right so its clean artwork starts
-    // exactly beyond the main floor artwork (main visual ends at x=1240).
-    // Its collider is likewise beyond the main floor collider, with a 91px
-    // horizontal gap. It remains solid (not drop-through) and wall-slidable.
-    // The stage camera follows fighters, so the off-center placement remains
-    // reachable when play moves toward this side of the arena.
-    { x: 1536, y: 105, w: 208, h: 520, material: 'normal', _forceSolid: true, _silverMansionTall: true, _visualX: 1450, _visualW: 380, _visualY: 105 },
+    { x: 40,   y: 620, w: 1200, h: 48 },
+    { x: 100, y: 440, w: 300,  h: 20 },
+    { x: 880, y: 440, w: 300,  h: 20 },
+    { x: 480, y: 260, w: 320,  h: 20 },
+    { x: 570, y: 440, w: 140,  h: 20 },
   ],
   controllerforest: [
     { x: 40,   y: 620, w: 1200, h: 48 },
@@ -661,13 +642,7 @@ export default function PlatformFighter({
   useEffect(() => {
     music.setVolume(musicVolume);
     sfx.setVolume(sfxVolume);
-    // Silver's Mansion always plays the user's supplied looping soundtrack.
-    // Other stages retain the original stage-aware music routing.
-    if (mapId === 'silvermansion') {
-      music.playTrack(`${import.meta.env.BASE_URL}audio/our-fallen-solider.mp3`);
-    } else {
-      music.play(gameMode === 'soccer' || gameMode === 'soccertournament' ? 'soccer' : 'fight', { stageId: mapId });
-    }
+    music.play(gameMode === 'soccer' || gameMode === 'soccertournament' ? 'soccer' : 'fight', { stageId: mapId });
     return () => music.stop();
   }, [musicVolume, sfxVolume, gameMode, mapId]);
 
@@ -1352,7 +1327,6 @@ let prevJumps1 = 2, prevDownAir1 = false; // combo mode: track jumps and fastfal
         // Split City collision shapes are invisible; the dedicated stage art
         // is drawn by drawPlatforms and already supplies their appearance.
         if (mapId === 'splitcity' && (p._splitCityMain || p._splitCityDropthrough)) return;
-        if (mapId === 'silvermansion' && (p._silverMansionMain || p._silverMansionDropthrough || p._silverMansionTall)) return;
         drawMaterialOverlay(ctx, p, f1.frame);
       });
       // Visual indicator for erased platforms

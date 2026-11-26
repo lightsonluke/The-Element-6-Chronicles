@@ -1582,6 +1582,7 @@ export function updateFighter(fighter, inputs, platforms, stageWidth, stageHeigh
         fighter.vy = fighter.gravityInverted ? -force : force;
         if (useGroundJump) {
           fighter.jumps = fighter.maxJumps - 1;
+          fighter.airDodgeUses = Math.min(fighter.airDodgeUses, fighter.jumps);
           fighter.coyoteTime = 0;
           for (let i = 0; i < 8; i++) {
             const angle = Math.PI + (Math.random() - 0.5) * Math.PI * 0.8;
@@ -1598,6 +1599,7 @@ export function updateFighter(fighter, inputs, platforms, stageWidth, stageHeigh
           }
         } else {
           fighter.jumps--;
+          fighter.airDodgeUses = Math.min(fighter.airDodgeUses, fighter.jumps);
           for (let i = 0; i < 14; i++) {
             const angle = Math.PI * 0.5 + (Math.random() - 0.5) * 1.6;
             fighter.doubleJumpParticles.push({
@@ -2148,7 +2150,7 @@ function resolveCollisions(fighter, platforms, stageWidth, stageHeight) {
     // Split City uses independent top/side/bottom collision boundaries. The
     // top surface is raised, while side walls begin at the visible wall face.
     const sideTop = p._splitCityMain ? p.y : p.y;
-    const sideBottom = (p._splitCityMain || p._silverMansionMain) ? (p._collisionBottom ?? p.y + p.h) : p.y + p.h;
+    const sideBottom = p._splitCityMain ? (p._collisionBottom ?? p.y + p.h) : p.y + p.h;
     // Skip if standing on top of this platform
     if (fighter.grounded && Math.abs(fighter.y - p.y) < 3) continue;
     // Resolve side collisions whenever any part of the fighter overlaps the
@@ -2157,25 +2159,6 @@ function resolveCollisions(fighter, platforms, stageWidth, stageHeight) {
     const fighterTop = fighter.y - 55;
     const verticalOverlap = fighter.y > sideTop && fighterTop < sideBottom;
     if (!verticalOverlap) continue;
-    // Silver's Mansion main platform has a broad underside collider, but its
-    // side walls are only the narrow left/right edge faces. Treating the entire
-    // underside width as a side wall used to shove fighters sideways when they
-    // merely touched the bottom from below or moved beneath it.
-    if (p._silverMansionMain) {
-      const edgeWidth = 12;
-      const touchesLeftFace = fighter.x + charHalfW > p.x && fighter.x - charHalfW < p.x + edgeWidth;
-      const touchesRightFace = fighter.x + charHalfW > p.x + p.w - edgeWidth && fighter.x - charHalfW < p.x + p.w;
-      if (touchesLeftFace) {
-        fighter.x = p.x - charHalfW;
-        fighter.wallSide = -1;
-        if (fighter.vx > 0) fighter.vx = 0;
-      } else if (touchesRightFace) {
-        fighter.x = p.x + p.w + charHalfW;
-        fighter.wallSide = 1;
-        if (fighter.vx < 0) fighter.vx = 0;
-      }
-      continue;
-    }
     // Check horizontal overlap
     if (fighter.x + charHalfW > p.x && fighter.x - charHalfW < p.x + p.w) {
       // Swept side collision: also catch a fast dash that crosses a wall between
