@@ -616,7 +616,7 @@ export function getLimbPose(frame, state = 'idle', facing = 1, scale = 1, powerA
   else if (state === 'volleyball_set') { bob = -1; lean = facing * 0.04; legSwing = -0.04; punchArmL = -1.48; punchArmR = -1.48; }
   else if (state === 'volleyball_spike') { bob = -8; lean = facing * 0.30; legSwing = 0.42; punchArmL = facing > 0 ? -0.35 : -1.5; punchArmR = facing > 0 ? -1.5 : -0.35; }
   else if (state === 'volleyball_block') { bob = -5; lean = facing * 0.03; legSwing = -0.15; punchArmL = -1.55; punchArmR = -1.55; }
-  } else if (state === 'jumping') { bob = -6; legSwing = -0.4; armSwingL = -0.7; armSwingR = 0.7; }
+  else if (state === 'jumping') { bob = -6; legSwing = -0.4; armSwingL = -0.7; armSwingR = 0.7; }
   else if (state === 'attacking') {
     lean = facing * 0.22;
     punchArmL = facing > 0 ? -1.4 : 0.2;
