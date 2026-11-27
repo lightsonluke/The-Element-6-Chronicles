@@ -1,3 +1,4 @@
+import { announceMenu } from './announcerVoice.js';
 import React, { useEffect, useRef, useState } from 'react';
 import HowToPlay from './HowToPlay.jsx';
 import GameIcon from './GameIcon.jsx';
@@ -96,6 +97,7 @@ export default function MainMenu({ onNavigate, coins = 0, favoriteName, favorite
   const navigate = (key) => {
     sfx.click();
     if (key === 'arena') {
+      announceMenu('Enter the Arena', localStorage.getItem('element6_announcer_enabled') !== 'false');
       setActiveSection('arena'); setQuery('');
       requestAnimationFrame(() => arenaTabRef.current?.focus());
       return;

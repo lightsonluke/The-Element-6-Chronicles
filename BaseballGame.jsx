@@ -12,8 +12,6 @@ import { observeBot, botSkill } from './botIntelligence.js';
 import { drawMinimap, drawOnDeck } from './baseballOverlay.jsx';
 import GameIcon from "./GameIcon.jsx";
 import { toggleElementFullscreen } from './fullscreen.js';
-import PauseMenu from './PauseMenu.jsx';
-import { MatchPausePortal, MatchPauseButtonPortal } from './PauseLayerPortal.jsx';
 
 import GameCanvasPortal from './GameCanvasPortal.jsx';
 const charFor = (id, element) => {
@@ -65,8 +63,6 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
   const { equippedAccessories: mergedAccessories } = mergeBotCosmetics(equippedAccessories, {}, _botIds);
   const [countdown, setCountdown] = useState(3);
   const [started, setStarted] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const pausedRef = useRef(false);
   const keysRef = useRef({});
   const gpRef = useRef({ 0: {}, 1: {} });
   const gpPrevRef = useRef({ 0: {}, 1: {} });
@@ -279,8 +275,7 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
       const rk = resolveKey(e.key);
       const k = rk.toLowerCase(); keysRef.current[k] = true;
       if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: true });
-      if (e.key === 'Escape') { pausedRef.current = !pausedRef.current; keysRef.current = {}; setPaused(pausedRef.current); return; }
-      if (pausedRef.current && !remoteKeysProc.current) return;
+      if (e.key === 'Escape') { onQuit?.(); return; }
       if (['F5', 'F12'].includes(e.key)) return;
       const s = st.current;
       const humanBatting = s.batting === 1;  // P1 bats when batting===1
@@ -319,8 +314,9 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
       e.preventDefault();
     };
     const ku = e => { const rk = resolveKey(e.key); keysRef.current[rk.toLowerCase()] = false; if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: false }); };
+    let lanUnsubscribe = null;
     if (lanConnection) {
-      lanConnection.onMessage((msg) => {
+      lanUnsubscribe = lanConnection.onMessage((msg) => {
         if (!msg) return;
         if (msg.type === 'key') {
           remoteKeysProc.current = true;
@@ -348,10 +344,6 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
         for (const slot of [0, 1]) {
           const gp = readGamepadInput(slot);
           gpRef.current[slot] = gp || {};
-          if (pausedRef.current) {
-            gpPrevRef.current[slot] = gp ? { sig: gp.sig, heavy: gp.heavy, power: gp.power } : {};
-            continue;
-          }
           if (gp) {
             const prev = gpPrevRef.current[slot] || {};
             // P1 = slot 0, P2 = slot 1 (slot 1 acts as P1 alt when vs CPU)
@@ -404,7 +396,7 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
     };
     if (gpEnabled) gpRaf = requestAnimationFrame(pollGamepad);
 
-    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (gpRaf) cancelAnimationFrame(gpRaf); };
+    return () => { lanUnsubscribe?.(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (gpRaf) cancelAnimationFrame(gpRaf); };
   }, [started, p2IsCPU, p1Chars, p2Chars, p1Elements, p2Elements, onQuit, settings?.controllerEnabled]);
 
   // ── Game loop ──
@@ -420,20 +412,17 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
         raf = requestAnimationFrame(loop);
         return;
       }
-      const s = st.current;
-      if (!pausedRef.current || lanConnection || isOnlineHost) {
-        s.frame++;
-        const dt = 1/60;
-        const mult = DIFF_MUL[difficulty] || 1;
-        update(s, dt, mult);
-        if (onStateExportRef.current) onStateExportRef.current(s);
-      }
+      const s = st.current; s.frame++;
+      const dt = 1/60;
+      const mult = DIFF_MUL[difficulty] || 1;
+      update(s, dt, mult);
+      if (onStateExportRef.current) onStateExportRef.current(s);
       draw(ctx, s, p1Chars, p2Chars, p1Jersey, p2Jersey, p1Elements, p2Elements, equippedSkins, mergedAccessories);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [started, p1Chars, p2Chars, p1Jersey, p2Jersey, p1Elements, p2Elements, difficulty, equippedSkins, equippedAccessories, lanConnection, isOnlineHost]);
+  }, [started, p1Chars, p2Chars, p1Jersey, p2Jersey, p1Elements, p2Elements, difficulty, equippedSkins, equippedAccessories]);
 
   // ── Update ──
   function update(s, dt, mult) {
@@ -874,7 +863,7 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
           }
         }
       } else {
-        // Pitcher has the ball <GameIcon icon="arrowRight" size={14} /> play ends immediately (no auto-walk back to mound)
+        // Pitcher has the ball <GameIcon emoji="→" size={14} /> play ends immediately (no auto-walk back to mound)
         s.phase = 'resolve'; s.phaseTimer = 0.5;
         s.message = 'PLAY'; s.msgT = 60;
       }
@@ -950,7 +939,7 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
 
   function cpuThrowDecision(s, mult) {
     if (s.runners.length === 0 || s.playResolved) { s.playResolved = true; s.returningBall = true; return; }
-    // All runners safe at bases <GameIcon icon="arrowRight" size={14} /> return ball to pitcher
+    // All runners safe at bases <GameIcon emoji="→" size={14} /> return ball to pitcher
     const allSafe = s.runners.every(r => r.atBase);
     if (allSafe) { s.playResolved = true; s.returningBall = true; return; }
     // Find the lead runner (not at base, not reached)
@@ -983,7 +972,7 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
     s.cpuRunCd += dt;
     if (s.cpuRunCd > 0.3) {
       s.cpuRunCd = 0;
-      // Situational awareness: 2 outs <GameIcon icon="arrowRight" size={14} /> run aggressively; loose ball <GameIcon icon="arrowRight" size={14} /> run sooner
+      // Situational awareness: 2 outs <GameIcon emoji="→" size={14} /> run aggressively; loose ball <GameIcon emoji="→" size={14} /> run sooner
       const twoOuts = s.outs >= 2;
       const ballHeld = s.fieldBall.heldBy !== null;
       const advanceThreshold = twoOuts ? 100 : 150;
@@ -1105,19 +1094,15 @@ export default function BaseballGame({ p1Chars, p2Chars, p2IsCPU, difficulty, on
 
   return (
     <div ref={fullscreenRef} className="relative flex flex-col items-center gap-2 w-full">
-      <MatchPauseButtonPortal>
-        <button onClick={() => { pausedRef.current = !pausedRef.current; keysRef.current = {}; setPaused(pausedRef.current); }} className="el6-match-pause-button el6-controller-pause-trigger px-3 py-2 bg-secondary/90 text-secondary-foreground rounded-lg font-heading text-xs">{paused ? 'RESUME' : 'PAUSE'}</button>
-      </MatchPauseButtonPortal>
-      {paused && <MatchPausePortal><PauseMenu online={Boolean(lanConnection || remoteState || isOnlineHost)} onResume={() => { pausedRef.current = false; setPaused(false); }} onQuit={onQuit} /></MatchPausePortal>}
 <button onClick={() => toggleElementFullscreen(fullscreenRef.current)} className="absolute top-3 right-3 z-50 px-3 py-1.5 bg-black/60 text-white rounded font-heading text-xs border border-white/20">FULLSCREEN</button>
       <div className="w-full flex items-center justify-between gap-2 flex-wrap">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-body text-white/80 px-2">
-          <button onClick={onQuit} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon icon="info" size={14} /> Quit</button>
+          <button onClick={onQuit} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon emoji="←" size={14} /> Quit</button>
           <span className="font-heading text-accent ml-1">P1:</span>
           <span><span className="text-accent font-bold">,</span> Pitch/Swing/Throw</span>
           <span><span className="text-accent font-bold">/</span> Switch</span>
           <span><span className="text-accent font-bold">.</span> Bunt/Cycle/Retreat</span>
-          <span><GameIcon icon="info" size={14} /><GameIcon icon="arrowRight" size={14} /><GameIcon icon="arrowUp" size={14} /><GameIcon icon="arrowDown" size={14} /> Move</span>
+          <span><GameIcon emoji="←" size={14} /><GameIcon emoji="→" size={14} /><GameIcon emoji="↑" size={14} /><GameIcon emoji="↓" size={14} /> Move</span>
         </div>
         {!p2IsCPU && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-body text-white/80 px-2">
@@ -1354,7 +1339,7 @@ function drawAtBatView(ctx, s, c1, c2, j1, j2, p1Els, p2Els, skins, accs) {
     if (p1Pitching) {
       ctx.fillText('PRESS , TO PITCH', W / 2, H / 2 - 5);
       ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = 'bold 10px Orbitron';
-      ctx.fillText('Hold arrows DURING flight for tiny curve: <GameIcon icon="arrowUp" size={14} />/<GameIcon icon="arrowDown" size={14} />/<GameIcon icon="info" size={14} />/<GameIcon icon="arrowRight" size={14} />', W / 2, H / 2 + 14);
+      ctx.fillText('Hold arrows DURING flight for tiny curve: <GameIcon emoji="↑" size={14} />/<GameIcon emoji="↓" size={14} />/<GameIcon emoji="←" size={14} />/<GameIcon emoji="→" size={14} />', W / 2, H / 2 + 14);
     } else if (p2Pitching) {
       ctx.fillText('P2: PRESS X TO PITCH', W / 2, H / 2 - 5);
       ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = 'bold 10px Orbitron';

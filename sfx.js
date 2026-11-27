@@ -7,6 +7,7 @@ class SfxManager {
   constructor() {
     this.volume = 0.35;
     this.gainNode = null;
+    this._lastUiEvent = Object.create(null);
   }
 
   init() {
@@ -29,6 +30,14 @@ class SfxManager {
   }
 
   _now() { return music.ctx ? music.ctx.currentTime : 0; }
+
+  _allowUi(event, minGapMs = 45) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const last = this._lastUiEvent[event] || 0;
+    if (now - last < minGapMs) return false;
+    this._lastUiEvent[event] = now;
+    return true;
+  }
 
   _noise(duration, startTime, gainVal, filterFreq, filterType = 'highpass') {
     if (!music.ctx || !this.gainNode) return;
@@ -123,11 +132,13 @@ class SfxManager {
 
   // ── UI / menu sound effects ──
   hover() {
+    if (!this._allowUi('hover', 70)) return;
     this.init();
     const t = this._now();
     this._tone(900, t, 0.03, 'sine', 0.04, 1100);
   }
   click() {
+    if (!this._allowUi('click', 35)) return;
     this.init();
     const t = this._now();
     this._tone(600, t, 0.04, 'square', 0.06, 400);

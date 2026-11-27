@@ -5,73 +5,13 @@ import { applyElement } from './elements.js';
 import { getKeybinds, readPlayerInput } from './keybinds.js';
 import { readGamepadInput } from './controllerProfiles.js';
 import { drawSportChar } from './sportDraw.jsx';
-import PauseMenu from './PauseMenu.jsx';
-import { MatchPausePortal, MatchPauseButtonPortal } from './PauseLayerPortal.jsx';
 import { sfx } from './sfx.js';
 import { music } from './music.js';
 import { mergeBotCosmetics } from './botCosmetics.js';
-import { drawOffscreenIndicator } from './renderer.js';
 import GameIcon from "./GameIcon.jsx";
 
 import GameCanvasPortal from './GameCanvasPortal.jsx';
 // ── Dodgeball court (2D side-view, eye-level) ──
-
-function drawSportActionPose(ctx, x, y, facing, action, progress, color = '#FFFFFF') {
-  if (!action || progress <= 0) return;
-  const d = facing < 0 ? -1 : 1;
-  const t = Math.max(0, Math.min(1, progress));
-  const ease = t * t * (3 - 2 * t);
-  ctx.save();
-  ctx.translate(x, y - 44);
-  ctx.scale(d, 1);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = color;
-  const limb = (pts, width = 5) => {
-    ctx.lineWidth = width; ctx.beginPath();
-    pts.forEach((pt, i) => i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
-    ctx.stroke();
-  };
-  if (action === 'kick') {
-    // Planting leg stays vertical; kicking leg chambers, extends, then follows through.
-    const swing = Math.sin(ease * Math.PI * 0.92);
-    limb([[-5, 8], [-8, 28], [-10, 48]], 5);
-    limb([[4, 8], [8 + 17 * swing, 24 - 15 * swing], [24 + 35 * swing, 30 - 20 * swing]], 6);
-    limb([[-5, -17], [-15, -3], [-19, 7]], 4);
-    limb([[4, -17], [14, -7], [20, -1]], 4);
-  } else if (action === 'bump') {
-    // Low, joined forearms form a flat platform in front of the body.
-    limb([[-6, -17], [-15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
-    limb([[5, -17], [15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
-    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
-    limb([[4, 8], [7, 28], [10, 48]], 5);
-  } else if (action === 'set') {
-    // Both hands rise above the forehead with fingers open in a setting triangle.
-    limb([[-6, -17], [-14, -30], [-9, -42]], 4);
-    limb([[5, -17], [13, -30], [8, -42]], 4);
-    limb([[-9, -42], [-5, -47], [0, -42], [5, -47], [8, -42]], 3);
-    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
-    limb([[4, 8], [7, 28], [10, 48]], 5);
-  } else if (action === 'spike') {
-    // Hitting arm loads behind the head and whips down across the front.
-    const swing = Math.sin(ease * Math.PI);
-    limb([[-6, -17], [-15, -6], [-19, 6]], 4);
-    limb([[5, -17], [13, -32 - 9 * swing], [21, -39 + 47 * ease]], 5);
-    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
-    limb([[4, 8], [7, 28 - 10 * swing], [10, 48 - 8 * swing]], 5);
-  } else if (action === 'throw') {
-    // Shoulder rotation and full arm extension give the throw a clear release.
-    const wind = Math.sin(ease * Math.PI);
-    limb([[-6, -17], [-14, -5], [-18, 7]], 4);
-    limb([[5, -17], [13, -30 + 24 * ease], [20 + 10 * wind, -21 + 15 * ease]], 5);
-    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
-    limb([[4, 8], [7, 28], [10, 48]], 5);
-  }
-  ctx.restore();
-}
-
-
 const W = 1100, H = 600;
 const FLOOR = 524, CEIL = 48, LEFT = 44, RIGHT = 1056, CENTER = 550;
 const P1_MIN = LEFT + 36, P1_MAX = CENTER - 30;
@@ -157,11 +97,6 @@ export default function DodgeballGame({
   const onStateExportRef = useRef(null);
   useEffect(() => { remoteStateRef.current = remoteState; }, [remoteState]);
   useEffect(() => { onStateExportRef.current = onStateExport; }, [onStateExport]);
-  useEffect(() => {
-    window.__el6GameplayActive = started;
-    window.__el6GameplayCaptureActive = started && !stRef.current?.over;
-    return () => { window.__el6GameplayActive = false; window.__el6GameplayCaptureActive = false; };
-  }, [started]);
 
   if (!stRef.current) stRef.current = newMatch(charFor(p1Chars[0], p1Elements[0], customCharsData), charFor(p2Chars[0], p2Elements[0], customCharsData), matchSettings);
 
@@ -191,7 +126,7 @@ export default function DodgeballGame({
     };
     const kd = (e) => {
       keysRef.current[e.key.length === 1 ? e.key.toLowerCase() : e.key] = true;
-      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') setPaused(p => !p);
+      if (e.key === 'Escape') setPaused(p => !p);
       if (lanConnection && !remoteKeysProc.current) {
         const rk = resolveKey(e.key);
         lanConnection.sendMessage({ type: 'key', key: rk, down: true });
@@ -204,8 +139,9 @@ export default function DodgeballGame({
         lanConnection.sendMessage({ type: 'key', key: rk, down: false });
       }
     };
+    let lanUnsubscribe = null;
     if (lanConnection) {
-      lanConnection.onMessage((msg) => {
+      lanUnsubscribe = lanConnection.onMessage((msg) => {
         if (msg?.type === 'state' && msg.state && lanRole !== 'host') {
           remoteStateRef.current = msg.state;
           return;
@@ -219,7 +155,7 @@ export default function DodgeballGame({
       });
     }
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku);
-    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
+    return () => { lanUnsubscribe?.(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
     // eslint-disable-next-line
   }, [lanConnection, lanRole, localScheme, settings]);
 
@@ -323,8 +259,6 @@ export default function DodgeballGame({
         try { lanConnection.sendMessage({ type: 'state', state: JSON.parse(JSON.stringify(s)) }); } catch (_) {}
       }
       if (s.over && !paidRef.current) {
-        window.__el6GameplayActive = false;
-  window.__el6GameplayCaptureActive = false;
         paidRef.current = true;
         const agg = {
           hits: s.stats[0].hits + s.stats[1].hits,
@@ -363,8 +297,7 @@ export default function DodgeballGame({
     const opp = side === 1 ? s.p2 : s.p1;
     p.facing = opp.x > p.x ? 1 : -1;
     if (p.dodgeFlash > 0) p.dodgeFlash--;
-    if (p.stun > 0) { p.stun--; p.vy += GRAV; p.y += p.vy; if (p.y >= FLOOR) { p.y = FLOOR; p.vy = 0; } p.frame++;
-    if (p._throwAnim > 0) p._throwAnim--; return; }
+    if (p.stun > 0) { p.stun--; p.vy += GRAV; p.y += p.vy; if (p.y >= FLOOR) { p.y = FLOOR; p.vy = 0; } p.frame++; return; }
     // horizontal
     let move = 0; if (inp.left) move -= 1; if (inp.right) move += 1;
     const spd = p.holding ? p.ds.move : p.ds.run;
@@ -395,13 +328,11 @@ export default function DodgeballGame({
     // carry
     if (p.holding) { p.holding.x = p.x + p.facing * (P_W * 0.7); p.holding.y = p.y - P_H * 0.55; p.holding.spin += 0.15; }
     p.frame++;
-    if (p._throwAnim > 0) p._throwAnim--;
   }
 
   function throwBall(s, p, inp, side, isSuper) {
     const b = p.holding; if (!b) return;
     p.holding = null; b.heldBy = null; b.lastThrower = side; b.hitCd = 10;
-    p._throwAnim = 14;
     s.stats[side - 1].throws++; if (isSuper) s.stats[side - 1].superThrows++;
     const speed = isSuper ? p.ds.superPower : p.ds.throwPower;
     // CPU throws carry an explicit target so the throw is actually aimed at
@@ -443,7 +374,8 @@ export default function DodgeballGame({
     if (b.x >= RIGHT - BALL_R) { b.x = RIGHT - BALL_R; b.vx *= -0.7; }
     if (b.y >= FLOOR - BALL_R - 1) { b.vx *= 0.985; if (Math.abs(b.vx) < 0.05) b.vx = 0; }
     // trail
-    b.trail = [];
+    if (Math.abs(b.vx) > 4 || Math.abs(b.vy) > 4) { b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 8) b.trail.shift(); }
+    else b.trail = [];
     // hit detection — only a fast, thrown ball scores
     if (b.hitCd === 0 && b.lastThrower !== 0 && Math.abs(b.vx) > 1.8) {
       const vs = b.lastThrower === 1 ? 2 : 1;
@@ -518,9 +450,6 @@ export default function DodgeballGame({
     drawPlayerFig(ctx, s.p2, 2, s);
     // held balls (in front, in hand)
     for (const b of s.balls) if (b.heldBy !== null) drawBall(ctx, b);
-    drawOffscreenIndicator(ctx, { x: s.p1.x, y: s.p1.y - 30, label: 'P1', color: TEAM_COLOR_P1 });
-    drawOffscreenIndicator(ctx, { x: s.p2.x, y: s.p2.y - 30, label: 'P2', color: TEAM_COLOR_P2 });
-    for (const b of s.balls) if (b.heldBy === null) drawOffscreenIndicator(ctx, { x: b.x, y: b.y, label: 'BALL', color: '#FFD84A' });
     ctx.restore();
     // HUD (no shake)
     drawHUD(ctx, s, ms);
@@ -585,7 +514,7 @@ export default function DodgeballGame({
 
   function drawBall(ctx, b) {
     // trail
-    
+    for (let i = 0; i < b.trail.length; i++) { const t = b.trail[i]; ctx.globalAlpha = (i / b.trail.length) * 0.3; ctx.fillStyle = '#ff4d4d'; ctx.beginPath(); ctx.arc(t.x, t.y, BALL_R * 0.8, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
     // shadow on floor (only for free balls)
     if (b.heldBy === null) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(b.x, FLOOR - 2, BALL_R * 0.9, BALL_R * 0.3, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -612,14 +541,10 @@ export default function DodgeballGame({
       facing: p.facing, frame: p.frame, scale: sf, jersey: true, sport: 'dodgeball', state,
       teamColor: side === 1 ? p1TeamColor : p2TeamColor, equippedSkins, mergedAccessories, noWeapon: true,
     });
-    if (p._throwAnim > 0) {
-      drawSportActionPose(ctx, p.x, p.y + stretch, p.facing, 'throw',
-        1 - p._throwAnim / 14, side === 1 ? p1TeamColor : p2TeamColor);
-    }
     // stun stars
     if (p.stun > 0) {
       ctx.fillStyle = '#FFD700'; ctx.font = '12px Orbitron';
-      for (let i = 0; i < 3; i++) { const a = s.frame * 0.2 + i * 2; ctx.fillText('', p.x - 12 + Math.cos(a) * 14, p.y - P_H - 8 + Math.sin(a) * 6); }
+      for (let i = 0; i < 3; i++) { const a = s.frame * 0.2 + i * 2; ctx.fillText('★', p.x - 12 + Math.cos(a) * 14, p.y - P_H - 8 + Math.sin(a) * 6); }
     }
     // hit flash
     if (s.hitFlash[side - 1] > 0) {
@@ -659,7 +584,7 @@ export default function DodgeballGame({
     ctx.fillText(`${s.p2.superTimer <= 0 ? 'READY' : Math.ceil(s.p2.superTimer / 60) + 's'} SUPER P2`, W - 14, H - 14);
     // balls remaining
     ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = 'bold 9px Orbitron';
-    ctx.fillText(` ${s.balls.filter(b => b.heldBy === null).length} BALLS IN PLAY`, W / 2, H - 14);
+    ctx.fillText(`🟡 ${s.balls.filter(b => b.heldBy === null).length} BALLS IN PLAY`, W / 2, H - 14);
   }
 
   return (
@@ -674,19 +599,16 @@ export default function DodgeballGame({
           </span>
         </div>
         <div className="el6-dodgeball-match-controls flex gap-2">
-          <MatchPauseButtonPortal>
-            <button onClick={() => setPaused(p => !p)} className="el6-match-pause-button el6-controller-pause-trigger px-3 py-2 bg-secondary/90 text-secondary-foreground rounded-lg font-heading text-xs">{paused ? ' RESUME' : ' PAUSE'}</button>
-          </MatchPauseButtonPortal>
+          <button onClick={() => setPaused(p => !p)} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs">{paused ? '▶ RESUME' : '⏸ PAUSE'}</button>
           <button onClick={onQuit} className="px-3 py-1 bg-destructive text-destructive-foreground rounded font-heading text-xs">QUIT</button>
         </div>
       </div>
-      {paused && <MatchPausePortal><PauseMenu onResume={() => setPaused(false)} onQuit={onQuit} /></MatchPausePortal>}
       <GameCanvasPortal>
-        <canvas ref={canvasRef} width={W} height={H} data-e6-game-canvas="true" className="el6-match-canvas el6-sport-canvas rounded-lg shadow-2xl w-full"
+        <canvas ref={canvasRef} width={W} height={H} className="el6-sport-canvas rounded-lg shadow-2xl w-full"
                 style={{ width: '100%', maxWidth: W + 'px', aspectRatio: `${W} / ${H}`, height: 'auto', background: '#15102a' }} />
       </GameCanvasPortal>
       <p className="el6-dodgeball-controls text-[10px] text-muted-foreground font-body text-center">
-        P1: <GameIcon icon="info" size={14} /><GameIcon icon="arrowRight" size={14} /> move · <GameIcon icon="arrowUp" size={14} /> jump · <GameIcon icon="arrowDown" size={14} /> fast-fall · <b>(.) power</b> pickup · <b>(,) sig</b> throw (<GameIcon icon="arrowUp" size={14} />/<GameIcon icon="arrowDown" size={14} />/neutral = high/low/straight) · <b>(/) super</b> · P2: WASD+v+c+x
+        P1: <GameIcon emoji="←" size={14} /><GameIcon emoji="→" size={14} /> move · <GameIcon emoji="↑" size={14} /> jump · <GameIcon emoji="↓" size={14} /> fast-fall · <b>(.) power</b> pickup · <b>(,) sig</b> throw (<GameIcon emoji="↑" size={14} />/<GameIcon emoji="↓" size={14} />/neutral = high/low/straight) · <b>(/) super</b> · P2: WASD+v+c+x
       </p>
     </div>
   );

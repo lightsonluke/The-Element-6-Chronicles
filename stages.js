@@ -45,7 +45,6 @@ export const STAGE_LIST = [
   { id: 'skycitadel', name: 'Sky Citadel' },
   { id: 'colossalcoliseum', name: 'Colossal Coliseum' },
   { id: 'infiniteexpanse', name: 'Infinite Expanse' },
-  { id: 'opalcave', name: 'Opal Cave' },
 ];
 
 export function getStagePlatforms(stageId) {

@@ -174,9 +174,10 @@ function loadProgress() {
       p.ownedKillFX = [...new Set(p.ownedKillFX || [])];
       p.ownedPacks = [...new Set(p.ownedPacks || [])];
       p.ownedTitles = [...new Set(p.ownedTitles || [])];
-      p.ownedCrossovers = [...new Set(p.ownedCrossovers || [])];
-      // Merge owned crossovers into unlockedIds so they appear as playable characters
-      p.unlockedIds = [...new Set([...(p.unlockedIds || []), ...(p.ownedCrossovers || [])])];
+      // Retired crossover content: strip legacy purchases and playable IDs safely.
+      p.ownedCrossovers = [];
+      p.equippedCrossovers = {};
+      p.unlockedIds = [...new Set((p.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
       p.ownedShikigami = [...new Set(p.ownedShikigami || [])];
       p.ownedTrails = [...new Set(p.ownedTrails || [])];
       p.equippedMovementTrails = p.equippedMovementTrails || {};
@@ -445,6 +446,10 @@ export default function Game() {
         const accountCache = readAccountCache(userId);
         const snapshot = cloudProgress || accountCache;
         const merged = { ...DEFAULT_PROGRESS, ...(snapshot || {}) };
+        // Normalize legacy cloud/account data after crossover retirement.
+        merged.ownedCrossovers = [];
+        merged.equippedCrossovers = {};
+        merged.unlockedIds = [...new Set((merged.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
         setProgress(merged);
         if (snapshot) {
           try { localStorage.setItem(`element6_progress_${userId}`, JSON.stringify(merged)); } catch {}

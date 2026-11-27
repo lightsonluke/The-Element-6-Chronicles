@@ -1,0 +1,15 @@
+VALIDATION RUN SUMMARY
+====================
+Environment: Node.js v22.16.0; TypeScript JSX parser from globally installed TypeScript.
+
+PASS: JSX syntax/transpilation checks — 14 JSX files, 0 parse errors.
+PASS: JavaScript syntax checks — 9 plain JavaScript files, 0 parse errors.
+PASS: crossover compatibility API smoke tests — catalog empty, getters return safe null/empty.
+PASS: announcer mock test — disabled no-op, phrase uppercase, saved volume applied, duplicate suppression, cancellation.
+PASS: Opal Cave static overlay removal check — no references in stage registry/backdrop/background/material/renderer/platform layout files.
+PASS: installer dry-run.
+PASS: installer test on a separate copied source project — 23 files installed, backup created, validation rerun passed.
+
+NOT RUN: production Vite build, eslint, runtime/gameplay, all-mode offline/online tests, two-client network tests, browser/device performance profiling, long-session memory test, new art/production audio review. Dependencies could not be installed because registry network access was unavailable.
+
+This test report is not a blanket claim that all acceptance criteria are complete.

@@ -4,14 +4,9 @@
 // No text, no character/person silhouettes anywhere in the scenery.
 
 // Supplied Split City backdrop, served from `public/` in both Vite dev and production.
-const SPLIT_CITY_ART_PATH = `${import.meta.env.BASE_URL}art/stages/split-city/city-backdrop.png`;
+const SPLIT_CITY_ART_PATH = '/art/stages/split-city/city-backdrop.png';
 const splitCityArt = typeof Image === 'undefined' ? null : new Image();
 if (splitCityArt) splitCityArt.src = SPLIT_CITY_ART_PATH;
-
-
-const SILVER_MANSION_BACKDROP_PATH = `${import.meta.env.BASE_URL}art/stages/silver-mansion/silver-mansion-backdrop.png`;
-const silverMansionBackdrop = typeof Image === 'undefined' ? null : new Image();
-if (silverMansionBackdrop) silverMansionBackdrop.src = SILVER_MANSION_BACKDROP_PATH;
 
 function drawSplitCityArtwork(ctx, w, h) {
   if (!splitCityArt?.complete || !splitCityArt.naturalWidth) return false;
@@ -82,7 +77,6 @@ const STAGE_THEMES = {
   skycitadel:       { skyTop: '#0a1a2a', skyBottom: '#2a4a6a', sil: '#1a3a5a', accent: '#88ddff', weather: 'clear',  motif: 'clouds' },
   colossalcoliseum: { skyTop: '#1a1208', skyBottom: '#3a2a18', sil: '#2a1a10', accent: '#cc8866', weather: 'clear',  motif: 'arena' },
   infiniteexpanse:  { skyTop: '#05051a', skyBottom: '#0a0a2a', sil: '#05051a', accent: '#5566aa', weather: 'fog',    motif: 'void' },
-  opalcave:         { skyTop: '#1a0a2a', skyBottom: '#2a1a4a', sil: '#150a30', accent: '#77ddbb', weather: 'clear',  motif: 'crystals' },
   // ── 20 stages ──
   g1_thunder_peak:  { skyTop: '#1a1a00', skyBottom: '#3a3a10', sil: '#2a2a10', accent: '#FFD700', weather: 'storm',  motif: 'mountains' },
   g1_inferno_realm: { skyTop: '#1a0500', skyBottom: '#440a00', sil: '#2a0805', accent: '#FF6600', weather: 'embers', motif: 'lava' },
@@ -895,10 +889,6 @@ function drawDepthVignette(ctx, w, h, pal) {
 // ── MAIN ──
 export function drawStageBackground(ctx, w, h, frame, mapId, mapData, eventColor) {
   if (mapId === 'splitcity' && drawSplitCityArtwork(ctx, w, h)) return;
-  if (mapId === 'silvermansion' && silverMansionBackdrop?.complete && silverMansionBackdrop.naturalWidth) {
-    ctx.drawImage(silverMansionBackdrop, 0, 0, w, h);
-    return;
-  }
   const isEventStage = mapId && mapId.startsWith && mapId.startsWith('event_stage_');
   let pal;
   if (isEventStage) {

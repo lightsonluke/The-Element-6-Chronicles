@@ -1,3 +1,4 @@
+import { announceMenu } from './announcerVoice.js';
 import React from 'react';
 import { GAME_MODES } from './PlatformFighter.jsx';
 import GameIcon from './GameIcon.jsx';
@@ -12,7 +13,7 @@ function ModeTile({ mode, onPick, index, featured = false }) {
   return (
     <button
       key={mode.id}
-      onClick={() => onPick(mode.id)}
+      onClick={() => { announceMenu(mode.name, localStorage.getItem('element6_announcer_enabled') !== 'false'); onPick(mode.id); }}
       className={`e6-mode-tile group ${featured ? 'e6-mode-tile-featured' : ''}`}
       aria-label={`Select ${mode.name}: ${mode.desc}`}
     >

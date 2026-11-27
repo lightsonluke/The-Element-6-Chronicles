@@ -5,7 +5,6 @@ import { GUARDIANS } from './guardians.js';
 import { getAccessory, isAccessoryCompatible, drawAccessory, isBehindAccessory, resolveAccColor, getEquippedAccessories, getEquippedAccessoryIds } from './cosmetics.js';
 import { getSkin, getSkinParts, RARITY_COLORS } from './skins.js';
 import { getKillFX, drawKillFX } from './killFX.js';
-import { CROSSOVERS, getCrossover, getCrossoverColor, getCrossoverParts } from './crossovers.js';
 import { SHIKIGAMI, getShikigami } from './shikigami.js';
 import { EMOTES as ALL_EMOTES, getEmoteById } from './emotes.js';
 import { SOLO_KEYS, COOP_P2_KEYS, COOP_P1_KEYS, getEquippedEmoteSlots, ownsEmote } from './emoteSlots.js';
@@ -37,7 +36,7 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
   const [selectedChar, setSelectedChar] = useState(progress?.favoriteId || HEROES[0].id);
   const [subTab, setSubTab] = useState('gear');
   const [eraTab, setEraTab] = useState('g5');
-  const showCharSelector = ['gear', 'mastery', 'crossovers', 'shikigami', 'elements', 'trails'].includes(subTab);
+  const showCharSelector = ['gear', 'mastery', 'shikigami', 'elements', 'trails'].includes(subTab);
 
   useEffect(() => { music.play('menu'); return () => music.stop(); }, []);
 
@@ -51,8 +50,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
   const ownedTrails = progress?.ownedTrails || [];
   const equippedMovementTrails = progress?.equippedMovementTrails || {};
   const equippedTrailId = equippedMovementTrails[selectedChar] || null;
-  const ownedCrossovers = progress?.ownedCrossovers || [];
-  const equippedCrossovers = progress?.equippedCrossovers || {};
   const ownedShikigami = progress?.ownedShikigami || [];
   const equippedShikigami = progress?.equippedShikigami || {};
   const _ownedEmotes = progress?.ownedEmotes || ownedEmotes;
@@ -62,10 +59,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
   const characterLevel = getCharLevelData(progress, selectedChar).level;
   const unlockedElements = getUnlockedElements(characterLevel);
 
-  const charOwnedCrossovers = CROSSOVERS.filter(cx => ownedCrossovers.includes(cx.id) && cx.charId === selectedChar);
-  const equippedCrossoverId = equippedCrossovers[selectedChar] || null;
-  const equippedCrossover = equippedCrossoverId ? getCrossover(equippedCrossoverId) : null;
-  const crossoverColors = getCrossoverColor(selectedChar, equippedCrossovers);
 
   const charOwnedSkins = ownedSkins
     .map(id => getSkin(id))
@@ -100,7 +93,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
         <button onClick={() => setSubTab('gear')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'gear' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>GEAR / ACCESSORIES</button>
         <button onClick={() => setSubTab('killfx')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'killfx' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>KILL FX</button>
         <button onClick={() => setSubTab('trails')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'trails' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>MOVEMENT TRAILS</button>
-        <button onClick={() => setSubTab('crossovers')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'crossovers' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>CROSSOVERS</button>
         <button onClick={() => setSubTab('shikigami')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'shikigami' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}> SHIKIGAMI</button>
         <button onClick={() => setSubTab('elements')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'elements' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>ELEMENTS</button>
         <button onClick={() => setSubTab('emotes')} className={`px-4 py-1.5 rounded font-heading text-xs ${subTab === 'emotes' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>EMOTES</button>
@@ -114,7 +106,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
         <EquipPreviewCanvas char={char} skinColor={equippedSkins[selectedChar] ? getSkin(equippedSkins[selectedChar])?.color : null}
           skinParts={equippedSkins[selectedChar] ? getSkinParts(selectedChar, equippedSkins) : []}
           accessories={getEquippedAccessories(equippedAccessories, selectedChar)}
-          crossoverColors={crossoverColors} crossoverParts={getCrossoverParts(selectedChar, equippedCrossovers)}
           shikigamiId={equippedShikigamiId} />
         <div className="flex-1">
           <p className="font-heading text-lg" style={{ color: getNameColor(char) }}>{char?.name}</p>
@@ -122,7 +113,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
           <p className="text-[10px] font-heading text-primary mt-1">LEVEL {characterLevel}</p>
           <p className="text-[9px] text-muted-foreground">ELEMENT: {(ELEMENTS.find(e => e.id === equippedElement)?.name || 'Basic').toUpperCase()}</p>
           {equippedSkins[selectedChar] && <p className="text-[9px] font-heading text-accent mt-1">Skin: {getSkin(equippedSkins[selectedChar])?.name}</p>}
-          {equippedCrossover && <p className="text-[9px] font-heading text-accent mt-0.5">Crossover: {equippedCrossover.name}</p>}
           {equippedKillFX !== 'none' && <p className="text-[9px] font-heading text-accent">Kill FX: {getKillFX(equippedKillFX)?.name}</p>}
           {equippedTrailId && <p className="text-[9px] font-heading text-accent">Movement Trail: {getMovementTrail(equippedTrailId)?.displayName || getMovementTrail(equippedTrailId)?.name}</p>}
           <p className="text-[9px] font-heading text-muted-foreground mt-1">EQUIPPED ACCESSORIES ({getEquippedAccessoryIds(equippedAccessories, selectedChar).length}/4)</p>
@@ -270,42 +260,6 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
         </div>
       )}
 
-      {/* Crossovers */}
-      {subTab === 'crossovers' && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 max-h-96 overflow-y-auto p-1">
-          <div className={`rounded-lg p-2 border-2 flex flex-col items-center ${!equippedCrossoverId ? 'border-accent' : 'border-border'}`}>
-            <div className="w-12 h-12 rounded-full bg-muted/40 border border-border flex items-center justify-center">
-              <span className="text-[16px] text-muted-foreground/50">∅</span>
-            </div>
-            <p className="text-[8px] font-heading mt-1 text-center">None</p>
-            <button onClick={() => onEquipCrossover?.(selectedChar, null)}
-              className={`px-2 py-0.5 rounded text-[8px] font-heading mt-1 w-full ${!equippedCrossoverId ? 'bg-secondary text-secondary-foreground' : 'bg-accent text-accent-foreground'}`}>
-              {!equippedCrossoverId ? ' EQUIPPED' : 'EQUIP'}
-            </button>
-          </div>
-          {charOwnedCrossovers.map(cx => {
-            const isEquipped = equippedCrossoverId === cx.id;
-            return (
-              <div key={cx.id} className={`rounded-lg p-2 border-2 flex flex-col items-center ${isEquipped ? 'border-accent' : 'border-border'}`}>
-                <div className="w-12 h-12 rounded-full" style={{ backgroundColor: cx.colorMap.primary, boxShadow: `0 0 10px ${cx.colorMap.primary}88` }} />
-                <p className="text-[8px] font-heading mt-1 text-center leading-tight">{cx.name}</p>
-                <p className="text-[7px] text-muted-foreground text-center">{cx.event}</p>
-                <div className="flex gap-0.5 mt-1">
-                  <div className="w-3 h-3 rounded" style={{ backgroundColor: cx.colorMap.primary }} title="Primary" />
-                  <div className="w-3 h-3 rounded" style={{ backgroundColor: cx.colorMap.secondary }} title="Secondary" />
-                  <div className="w-3 h-3 rounded" style={{ backgroundColor: cx.colorMap.attack }} title="Attack" />
-                </div>
-                <button onClick={() => onEquipCrossover?.(selectedChar, isEquipped ? null : cx.id)}
-                  className={`px-2 py-0.5 rounded text-[8px] font-heading mt-1 w-full ${isEquipped ? 'bg-secondary text-secondary-foreground' : 'bg-accent text-accent-foreground'}`}>
-                  {isEquipped ? ' EQUIPPED' : 'EQUIP'}
-                </button>
-              </div>
-            );
-          })}
-          {charOwnedCrossovers.length === 0 && <p className="text-xs text-muted-foreground col-span-4 text-center py-8">No crossovers owned for this character yet! Buy them in the Shop.</p>}
-        </div>
-      )}
-
       {/* Shikigami — cosmetic floating companion (per-character) */}
       {subTab === 'shikigami' && (
         <div className="grid grid-cols-3 md:grid-cols-5 gap-2 max-h-96 overflow-y-auto p-1">
@@ -379,23 +333,21 @@ function MovementTrailPreview({ trail }) {
   </div>;
 }
 
-function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [], crossoverColors, crossoverParts = [], shikigamiId }) {
+function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [], shikigamiId }) {
   const ref = useRef(null);
   useEffect(() => {
     const c = ref.current; if (!c || !char) return;
     const ctx = c.getContext('2d'); let f = 0; let r = true;
-    const renderColor = crossoverColors ? crossoverColors.primary : (skinColor || char.color);
+    const renderColor = skinColor || char.color;
     const loop = () => {
       if (!r) return; f++;
       ctx.clearRect(0, 0, 120, 140);
       ctx.fillStyle = '#0a0820'; ctx.fillRect(0, 0, 120, 140);
       // Behind layer
-      crossoverParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       skinParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       accessories.filter(a => isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, 60, 110, a.type, resolveAccColor(a, char), f, 1, char.id));
       drawStickman(ctx, 60, 110, renderColor, 1, f, 1, char.isSpirit, 'idle', char);
       // Front layer
-      crossoverParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       skinParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       accessories.filter(a => !isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, 60, 110, a.type, resolveAccColor(a, char), f, 1, char.id));
       const _sk = shikigamiId ? getShikigami(shikigamiId) : null;
@@ -404,7 +356,7 @@ function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [],
     };
     loop();
     return () => { r = false; };
-  }, [char, skinColor, skinParts, accessories, crossoverColors, crossoverParts, shikigamiId]);
+  }, [char, skinColor, skinParts, accessories, shikigamiId]);
   return <canvas ref={ref} width={120} height={140} className="rounded-lg" />;
 }
 

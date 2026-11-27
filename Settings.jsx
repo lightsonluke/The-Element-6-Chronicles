@@ -49,6 +49,8 @@ function Toggle({ on, onClick }) {
 
 export default function Settings({ onBack, settings, onSave, onReset, onUsernameChange, onEquipTitle, onOpenController, onOpenMobileControls }) {
   const [local, setLocal] = useState(settings || {});
+  const [announcerEnabled, setAnnouncerEnabled] = useState(() => localStorage.getItem('element6_announcer_enabled') !== 'false');
+  const [announcerVolume, setAnnouncerVolume] = useState(() => Math.max(0, Math.min(100, Number(localStorage.getItem('element6_announcer_volume') ?? 80))));
   const { pads } = useGamepad();
   const [uploading, setUploading] = useState(null);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -250,6 +252,15 @@ body { background: radial-gradient(ellipse at top, #1a0a30 0%, #0a0820 50%, #060
             <span className="text-xs font-body text-muted-foreground w-28">Music volume:</span>
             <input type="range" min="0" max="100" value={local.musicVolume ?? 50} onChange={e => apply({ musicVolume: parseInt(e.target.value) })} className="flex-1 accent-primary" />
             <span className="text-xs font-heading text-foreground w-8 text-right">{local.musicVolume ?? 50}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-secondary/40 px-3 py-2">
+            <div><p className="text-xs font-heading text-foreground">Menu announcer voice</p><p className="text-[10px] text-muted-foreground">Speak mode names when you enter the arena or choose a mode.</p></div>
+            <button type="button" role="switch" aria-checked={announcerEnabled} onClick={() => { const next = !announcerEnabled; setAnnouncerEnabled(next); localStorage.setItem('element6_announcer_enabled', String(next)); }} className={`px-3 py-1.5 rounded font-heading text-xs ${announcerEnabled ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>{announcerEnabled ? 'ON' : 'OFF'}</button>
+          </div>
+          <div className={`flex items-center gap-3 ${announcerEnabled ? '' : 'opacity-45'}`}>
+            <span className="text-xs font-body text-muted-foreground w-28">Voice volume:</span>
+            <input type="range" min="0" max="100" value={announcerVolume} disabled={!announcerEnabled} onChange={e => { const v = Number(e.target.value); setAnnouncerVolume(v); localStorage.setItem('element6_announcer_volume', String(v)); }} className="flex-1 accent-primary" />
+            <span className="text-xs font-heading text-foreground w-8 text-right">{announcerVolume}</span>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs font-body text-muted-foreground w-28">SFX volume:</span>

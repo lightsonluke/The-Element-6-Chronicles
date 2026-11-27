@@ -5,94 +5,61 @@ import { drawStageBackground } from './stageBackgrounds.js';
 import { getMaterial } from './materials.js';
 import { getEmotePoseVars } from './emotePose.js';
 import { getGen1AttackPose } from './gen1AttackAnims.js';
-import { getGen2AttackPose } from './gen2AttackAnims.js';
 import { getResonanceAttackAction } from './resonanceConstructs.js';
 import { getAttackSpecForData } from './attackSpecs.js';
 import { drawSpecAttack, drawSpecSuper } from './attackSpecRenderer.js';
-import { solvePose, paintStickman, FIGHTER_HURTBOX, BASE_SCALE } from './stickman.js';
-import { mvChoreo, mvPaintBack, mvPaintFront, mvGhost, hasRoster as mvHasRoster } from './mvEngine.js';
 
-// Body hurtbox that matches the stickman silhouette (shared with PlatformFighter.jsx).
-export { FIGHTER_HURTBOX };
-
-// Split City uses the user's transparent replacement PNGs.
+// The new supplied stage is one complete platform, so there is no seam to
+// blend or artificial centre geometry to draw.
 const splitCityStage = typeof Image === 'undefined' ? null : new Image();
-const splitCityMovingStage = typeof Image === 'undefined' ? null : new Image();
 const splitCityBackdrop = typeof Image === 'undefined' ? null : new Image();
-if (splitCityStage) splitCityStage.src = `${import.meta.env.BASE_URL}art/stages/split-city/split-city-main-platform.png`;
-if (splitCityMovingStage) splitCityMovingStage.src = `${import.meta.env.BASE_URL}art/stages/split-city/split-city-dropthrough-platform.png`;
-if (splitCityBackdrop) splitCityBackdrop.src = `${import.meta.env.BASE_URL}art/stages/split-city/city-backdrop.png`;
-
-
-// Silver's Mansion uses the clean platform PNGs (without collision guides).
-const silverMansionMain = typeof Image === 'undefined' ? null : new Image();
-const silverMansionDropthrough = typeof Image === 'undefined' ? null : new Image();
-const silverMansionTall = typeof Image === 'undefined' ? null : new Image();
-if (silverMansionMain) silverMansionMain.src = `${import.meta.env.BASE_URL}art/stages/silver-mansion/silver-mansion-main-platform.png`;
-if (silverMansionDropthrough) silverMansionDropthrough.src = `${import.meta.env.BASE_URL}art/stages/silver-mansion/silver-mansion-dropthrough-platform.png`;
-if (silverMansionTall) silverMansionTall.src = `${import.meta.env.BASE_URL}art/stages/silver-mansion/silver-mansion-tall-platform.png`;
+if (splitCityStage) splitCityStage.src = '/art/stages/split-city/neon-crystal-floating-stage.png';
+if (splitCityBackdrop) splitCityBackdrop.src = '/art/stages/split-city/city-backdrop.png';
+let cleanedSplitCityStage = null;
 
 function imageReady(image) {
   return Boolean(image && image.complete && image.naturalWidth && image.naturalHeight);
 }
 
+function getCleanSplitCityStage() {
+  if (!imageReady(splitCityStage) || typeof document === 'undefined') return null;
+  if (cleanedSplitCityStage) return cleanedSplitCityStage;
+  const canvas = document.createElement('canvas');
+  canvas.width = splitCityStage.naturalWidth;
+  canvas.height = splitCityStage.naturalHeight;
+  const stageCtx = canvas.getContext('2d', { willReadFrequently: true });
+  stageCtx.drawImage(splitCityStage, 0, 0);
+  const pixels = stageCtx.getImageData(0, 0, canvas.width, canvas.height);
+  // The supplied PNG has an opaque black background. Key only near-perfect
+  // black, leaving the intentionally dark crystal edges intact.
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    if (pixels.data[i] < 7 && pixels.data[i + 1] < 7 && pixels.data[i + 2] < 7) pixels.data[i + 3] = 0;
+  }
+  stageCtx.putImageData(pixels, 0, 0);
+  cleanedSplitCityStage = canvas;
+  return canvas;
+}
+
 function drawJoinedSplitCityPlatform(ctx, platform, foreground = false) {
-  // Keep the collision shape invisible while the image is still loading too;
-  // never fall back to drawing the generic platform slab for this stage.
-  if (!imageReady(splitCityStage)) return true;
-  // Draw the complete main-platform PNG without distortion. The top face in
-  // the supplied collision reference spans y=205..214 of its 736px image.
-  const visualX = platform._visualX ?? platform.x;
-  const visualW = platform._visualW ?? platform.w;
-  const visualY = platform._visualY ?? platform.y;
-  const scale = visualW / splitCityStage.naturalWidth;
-  const drawH = splitCityStage.naturalHeight * scale;
-  const surfaceOffsetY = 205 * scale;
-  const visual = { x: visualX, y: visualY - surfaceOffsetY, w: visualW, h: drawH };
+  const art = getCleanSplitCityStage();
+  if (!art) return false;
+  // Source crop holds the complete painted island, without its empty black
+  // margins. The collision line is 45px below its visible top.
+  const source = { x: 0, y: 205, w: 2045, h: 520 };
+  const visualTop = platform.y - 45;
+  const visualHeight = 235;
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   if (foreground) {
-    // Only the portion below the standing line is redrawn over fighters.
-    // This makes their feet appear set into the illuminated front strip.
-    const bottom = visual.y + visual.h;
+    // Redraw the front deck after fighters. This makes the feet/lower shins
+    // disappear behind the platform instead of merely changing physics.
     ctx.beginPath();
-    ctx.rect(visualX, visualY, visualW, Math.max(1, bottom - visualY));
+    ctx.rect(platform.x, platform.y - 27, platform.w, visualHeight);
     ctx.clip();
   }
-  ctx.drawImage(splitCityStage, visual.x, visual.y, visual.w, visual.h);
+  ctx.drawImage(art, source.x, source.y, source.w, source.h,
+    platform.x, visualTop, platform.w, visualHeight);
   ctx.restore();
-  return true;
-}
-
-function drawSilverMansionPlatform(ctx, platform, kind) {
-  const image = kind === 'main' ? silverMansionMain : kind === 'dropthrough' ? silverMansionDropthrough : silverMansionTall;
-  // Keep collision boxes invisible even before their clean art has loaded.
-  if (!imageReady(image)) return true;
-  const visualX = platform._visualX ?? platform.x;
-  const visualW = platform._visualW ?? platform.w;
-  const visualY = platform._visualY ?? platform.y;
-  // Pixel rows from the user's line-reference images: main 159, dropthrough 337, tall 64.
-  const topOffsets = { main: 159, dropthrough: 337, tall: 64 };
-  const scale = visualW / image.naturalWidth;
-  const drawY = visualY - topOffsets[kind] * scale;
-  ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(image, visualX, drawY, visualW, image.naturalHeight * scale);
-  ctx.restore();
-  return true;
-}
-
-function drawSplitCityDropthroughPlatform(ctx, platform) {
-  // Claim the platform's render slot even while its image is loading, so the
-  // generic grey collision rectangle is never shown as a substitute texture.
-  if (!imageReady(splitCityMovingStage)) return true;
-  // The supplied top-face reference is the black band at y=280..289.
-  const visualX = platform._visualX ?? platform.x;
-  const visualW = platform._visualW ?? platform.w;
-  const visualY = platform._visualY ?? platform.y;
-  const visualScale = visualW / splitCityMovingStage.naturalWidth;
-  const visualH = splitCityMovingStage.naturalHeight * visualScale;
-  ctx.drawImage(splitCityMovingStage, visualX, visualY - 280 * visualScale, visualW, visualH);
   return true;
 }
 
@@ -143,7 +110,6 @@ const ALL_STAGE_MAPS = [
   { id: 'skycitadel',      name: 'Sky Citadel',         skyTop: '#001530', skyBot: '#3366BB', groundColor: '#4488CC', accentColor: '#AAEEFF' },
   { id: 'colossalcoliseum', name: 'Colossal Coliseum', skyTop: '#1a0005', skyBot: '#660022', groundColor: '#881133', accentColor: '#FFAA44' },
   { id: 'infiniteexpanse',  name: 'Infinite Expanse',   skyTop: '#000510', skyBot: '#100030', groundColor: '#200050', accentColor: '#8844FF' },
-  { id: 'opalcave',         name: 'Opal Cave',          skyTop: '#1a0a2a', skyBot: '#2a1a4a', groundColor: '#3a2a5a', accentColor: '#77ddbb' },
   // ── 20 NEW STAGES: Gen 1 heroes, Gen 5 heroes, lore locations ──
   { id: 'g1_thunder_peak',  name: "Thunder's Peak",     skyTop: '#1a1a00', skyBot: '#3a3a10', groundColor: '#4a4a20', accentColor: '#FFD700' },
   { id: 'g1_inferno_realm', name: 'Inferno Realm',      skyTop: '#1a0500', skyBot: '#440a00', groundColor: '#661500', accentColor: '#FF6600' },
@@ -172,80 +138,26 @@ export const STAGE_MAPS = ALL_STAGE_MAPS.filter((stage) => stage.id === 'splitci
 
 // ─── Character rendering ────────────────────────────────────────────────────
 
-export function drawStickman(ctx, x, y, color, facing, frame, scale = 1, isSpirit = false, state = 'idle', charData = null, powerActive = null, noWeapon = false, powerAuraColor = null, emote = null, attackData = null, motion = null) {
+export function drawStickman(ctx, x, y, color, facing, frame, scale = 1, isSpirit = false, state = 'idle', charData = null, powerActive = null, noWeapon = false, powerAuraColor = null, emote = null, attackData = null) {
   // Growth power = visually larger; shrink powers = visually smaller
   if (powerActive === 'range_boost') scale *= 1.35;
-  const s = BASE_SCALE * scale;
-  // One shared rig for every fighter: identity is colour + effects, never body shape.
-  const bodyColor = (powerActive === 'stat_boost' && charData?.id === 'yellow') ? '#FFFFFF' : color;
+  // Restore the original in-match size. The revised renderer changes only the
+  // elbow/knee articulation, not the overall character design.
+  const s = 36 * scale;
   ctx.save();
   ctx.translate(x, y);
 
-  const pose = solveFighterPose(s, frame, state, facing, emote, attackData, charData, motion);
-  const mvOnBody = !!(attackData && attackData._mv && (state === 'attacking' || state === 'superAttack'));
-  if (mvOnBody) mvPaintBack(ctx, facing, attackData);
-  const mvGh = mvOnBody ? mvGhost(attackData) : 0;
-  if (mvGh) ctx.globalAlpha *= 0.16;
-  paintStickman(ctx, pose, bodyColor);
-  if (mvGh) ctx.globalAlpha /= 0.16;
-  if (mvOnBody) mvPaintFront(ctx, facing, attackData);
+  if (isSpirit) {
+    drawSpirit(ctx, s, frame, color, charData);
+  } else {
+    drawBrawlhalla(ctx, s, frame, color, state, facing, charData, powerActive, noWeapon, emote, attackData);
+  }
 
   if (powerActive) {
     drawPowerAura(ctx, s, frame, powerAuraColor || color, powerActive, charData);
   }
 
   ctx.restore();
-}
-
-// Gathers the optional emote / authored-attack inputs and runs the shared rig solver.
-function isLegacyPurpleMove(charId, attackData) {
-  if (charId !== 'purple' || !attackData || attackData.resonanceFamily) return false;
-  if (attackData.isHeavy) return ['heavy', 'downHeavy', 'down'].includes(attackData.sigType);
-  return !attackData.isNormal && !attackData.isSuper && !attackData.isRecovery &&
-    ['up', 'upSignature'].includes(attackData.sigType);
-}
-
-function solveFighterPose(s, frame, state, facing, emote, attackData, charData, motion) {
-  if (attackData && attackData._mv && (state === 'attacking' || state === 'superAttack')) {
-    const choreo = mvChoreo(null, attackData);
-    if (choreo) return solvePose({ s, frame, state, facing, motion, emoteVars: null, attack: null, gen1: null, choreo });
-  }
-  if (attackData && !attackData.holding && attackData.type !== 'attackHold' &&
-      (state === 'attacking' || state === 'superAttack') && mvHasRoster(charData?.id) &&
-      !isLegacyPurpleMove(charData?.id, attackData)) {
-    // Roster characters use only the Move Engine pose; do not layer legacy Gen I–V body animation under it.
-    return solvePose({ s, frame, state, facing, motion, emoteVars: null, attack: null, gen1: null });
-  }
-  let emoteVars = null;
-  if (emote) { try { emoteVars = getEmotePoseVars(emote.id, emote.progress, facing, charData) || null; } catch (e) { emoteVars = null; } }
-  let gen1 = null;
-  if (charData?.id?.startsWith('g1_') && attackData && (state === 'attacking' || state === 'superAttack')) {
-    try {
-      const st = attackData.isGroundPound || attackData.type === 'groundPound' ? 'groundPound' :
-        attackData.isRecovery || attackData.type === 'recovery' ? 'recovery' :
-        attackData.isSuper ? 'super' : (attackData.isHeavy ?
-          ((attackData.sigType === 'upHeavy' || attackData.sigType === 'up') ? 'uh' :
-           (attackData.sigType === 'downHeavy' || attackData.sigType === 'down') ? 'dh' : 'sh') :
-          (attackData.sigType === 'up' || attackData.sigType === 'aerial' ? 'us' :
-           attackData.sigType === 'down' || attackData.sigType === 'downNormal' ? 'ds' : 'ss'));
-      const held = Math.max(0, Number(attackData.holdProgress) || 0);
-      const prog = attackData.isSuper ? Math.max(0, Number(attackData.progress) || 0) :
-        (held > 0 && !(Number(attackData.progress) > 0) ? held * 0.55 : Math.max(0, Number(attackData.progress) || 0));
-      gen1 = getGen1AttackPose(st, prog, facing, charData.id) || null;
-    } catch (e) { gen1 = null; }
-  }
-  // Gen II: authored body choreography (arms / lean / legs / bob) for every special, same slot as Gen I.
-  if (!gen1 && charData?.id?.startsWith('g2_') && attackData && (state === 'attacking' || state === 'superAttack')) {
-    try {
-      const st = attackData.isSuper ? 'sp' : attackData.isHeavy ?
-        ((attackData.sigType === 'upHeavy' || attackData.sigType === 'upheavy' || attackData.sigType === 'aerialHeavy' || attackData.sigType === 'aerial' || attackData.isAerialHeavy) ? 'uh' :
-         (attackData.sigType === 'downHeavy' || attackData.sigType === 'down' || attackData.isGroundPound) ? 'dh' : 'sh') :
-        ((attackData.sigType === 'up' || attackData.sigType === 'upSignature' || attackData.sigType === 'aerial' || attackData.isRecovery) ? 'us' :
-         (attackData.sigType === 'down' || attackData.sigType === 'downSignature' || attackData.sigType === 'downNormal') ? 'ds' : 'ss');
-      gen1 = getGen2AttackPose(st, Math.max(0, Number(attackData.progress) || 0), facing, charData.id) || null;
-    } catch (e) { gen1 = null; }
-  }
-  return solvePose({ s, frame, state, facing, motion, emoteVars, attack: attackData, gen1 });
 }
 
 // A shadow belongs to a real platform under the fighter, not to the sprite.
@@ -492,6 +404,15 @@ function drawPowerAura(ctx, s, frame, color, powerActive, charData) {
   ctx.shadowBlur = 0; ctx.globalAlpha = 1; ctx.restore();
 }
 
+// Shade a hex color darker or lighter
+function shadeColor(hex, amount) {
+  const num = parseInt(hex.replace('#', ''), 16);
+  const r = Math.min(255, Math.max(0, (num >> 16) + amount));
+  const g = Math.min(255, Math.max(0, ((num >> 8) & 0xff) + amount));
+  const b = Math.min(255, Math.max(0, (num & 0xff) + amount));
+  return `rgb(${r},${g},${b})`;
+}
+
 function drawWeapon(ctx, weapon, color, facing, limbW) {
   const w = (weapon || '').toLowerCase();
   ctx.save();
@@ -667,31 +588,321 @@ function drawWeapon(ctx, weapon, color, facing, limbW) {
   ctx.restore();
 }
 
-// Animated limb positions (relative to the fighter's feet at 0,0) so cosmetics can attach to
-// the real moving arms/legs. Reads the same rig the renderer paints, so they never disagree.
-// "left"/"right" are screen sides; the lead (guard-side) limbs are on the side the fighter faces.
-export function getLimbPose(frame, state = 'idle', facing = 1, scale = 1, powerActive, emote, motion = null, attackData = null, charData = null) {
+// Returns animated limb positions/angles (relative to baseline 0,0) so cosmetics
+// can attach to actual moving arms/legs instead of static body coords.
+export function getLimbPose(frame, state = 'idle', facing = 1, scale = 1, powerActive, emote) {
   if (powerActive === 'range_boost') scale *= 1.35;
-  const s = BASE_SCALE * scale;
-  const J = solveFighterPose(s, frame, state, facing, emote, attackData, charData, motion);
-  const nearIsRight = (facing < 0 ? -1 : 1) > 0;
-  const Lm = nearIsRight ? J.far : J.near, Rm = nearIsRight ? J.near : J.far;
-  const pt = (p) => ({ x: p[0], y: p[1] });
-  const ang = (a, b) => Math.atan2(-(b[0] - a[0]), b[1] - a[1]);
+  const s = 36 * scale;
+  let bob = 0, legSwing = 0, armSwingL = 0, armSwingR = 0, lean = 0;
+  let punchArmL = 0, punchArmR = 0;
+  let legLOver = null, legROver = null; // independent leg angle overrides (from emotes)
+  if (emote) {
+    const ev = getEmotePoseVars(emote.id, emote.progress, facing);
+    if (ev) {
+      bob = ev.bob; lean = ev.lean; armSwingL = ev.armSwingL; armSwingR = ev.armSwingR;
+      legSwing = ev.legSwing; punchArmL = ev.punchArmL; punchArmR = ev.punchArmR;
+      legLOver = ev.legLOver; legROver = ev.legROver;
+    }
+  } else if (state === 'idle') { bob = 0; armSwingL = 0; armSwingR = 0; }
+  else if (state === 'moving') {
+    const t = frame * 0.18;
+    bob = Math.abs(Math.sin(t)) * -3;
+    legSwing = Math.sin(t) * 0.65;
+    armSwingL = Math.sin(t) * 0.55;
+    armSwingR = -Math.sin(t) * 0.55;
+    lean = facing * 0.12;
+  } else if (state === 'volleyball_dive') { bob = 4; lean = facing * 0.42; legSwing = 0.34; punchArmL = -0.95; punchArmR = -0.95; }
+  else if (state === 'volleyball_bump') { bob = 2; lean = facing * 0.08; legSwing = 0.08; punchArmL = facing > 0 ? 0.52 : -0.48; punchArmR = facing > 0 ? -0.48 : 0.52; }
+  else if (state === 'volleyball_set') { bob = -1; lean = facing * 0.04; legSwing = -0.04; punchArmL = -1.48; punchArmR = -1.48; }
+  else if (state === 'volleyball_spike') { bob = -8; lean = facing * 0.30; legSwing = 0.42; punchArmL = facing > 0 ? -0.35 : -1.5; punchArmR = facing > 0 ? -1.5 : -0.35; }
+  else if (state === 'volleyball_block') { bob = -5; lean = facing * 0.03; legSwing = -0.15; punchArmL = -1.55; punchArmR = -1.55; }
+  } else if (state === 'jumping') { bob = -6; legSwing = -0.4; armSwingL = -0.7; armSwingR = 0.7; }
+  else if (state === 'attacking') {
+    lean = facing * 0.22;
+    punchArmL = facing > 0 ? -1.4 : 0.2;
+    punchArmR = facing > 0 ? 0.2 : 1.4;
+    legSwing = 0.25;
+  } else if (state === 'superAttack') {
+    const t = frame * 0.22;
+    lean = Math.sin(t) * 0.3;
+    punchArmL = Math.sin(t) * 1.5;
+    punchArmR = Math.cos(t) * 1.5;
+    legSwing = Math.cos(t) * 0.6;
+  } else if (state === 'hitstun') { bob = 3; lean = -facing * 0.3; armSwingL = 0.6; armSwingR = -0.4; legSwing = -0.3; }
+
+  const headR = s * 0.34;
+  const headCY = -s * 1.7 + bob;
+  const torsoW = s * 0.52;
+  const torsoH = s * 0.72;
+  const torsoX = -torsoW / 2;
+  const torsoY = headCY + headR + s * 0.05;
+  const hipY = torsoY + torsoH;
+  const armLen = s * 0.52;
+  const legLen = s * 0.58;
+  const hipLX = torsoX + torsoW * 0.25;
+  const hipRX = torsoX + torsoW * 0.75;
+  const shoulderLX = torsoX;
+  const shoulderRX = torsoX + torsoW;
+  const shoulderY = torsoY + torsoH * 0.1;
+  const finalArmL = armSwingL + punchArmL;
+  const finalArmR = armSwingR + punchArmR;
+
+  const rot = (px, py, a) => [px * Math.cos(a) - py * Math.sin(a), px * Math.sin(a) + py * Math.cos(a)];
+  const leanPt = (lx, ly) => rot(lx, ly, lean);
+
+  const legAngleL = legLOver !== null ? legLOver : -legSwing;
+  const legAngleR = legROver !== null ? legROver : legSwing;
+  const footLocalL = rot(0, legLen, legAngleL);
+  const footLocalR = rot(0, legLen, legAngleR);
+  const footL = leanPt(hipLX + footLocalL[0], hipY + footLocalL[1]);
+  const footR = leanPt(hipRX + footLocalR[0], hipY + footLocalR[1]);
+  const kneeL = leanPt(hipLX + footLocalL[0] * 0.5, hipY + footLocalL[1] * 0.5);
+  const kneeR = leanPt(hipRX + footLocalR[0] * 0.5, hipY + footLocalR[1] * 0.5);
+
+  const handLocalL = rot(0, armLen, -0.28 + finalArmL);
+  const handLocalR = rot(0, armLen, 0.28 + finalArmR);
+  const handL = leanPt(shoulderLX + handLocalL[0], shoulderY + handLocalL[1]);
+  const handR = leanPt(shoulderRX + handLocalR[0], shoulderY + handLocalR[1]);
+  const elbowL = leanPt(shoulderLX + handLocalL[0] * 0.5, shoulderY + handLocalL[1] * 0.5);
+  const elbowR = leanPt(shoulderRX + handLocalR[0] * 0.5, shoulderY + handLocalR[1] * 0.5);
+
+  const head = leanPt(0, headCY);
+  const shL = leanPt(shoulderLX, shoulderY);
+  const shR = leanPt(shoulderRX, shoulderY);
+  const hipLP = leanPt(hipLX, hipY);
+  const hipRP = leanPt(hipRX, hipY);
+  const torsoTop = leanPt(0, torsoY);
+  const torsoC = leanPt(0, torsoY + torsoH / 2);
+
   return {
-    s, headR: J.headR, lean: J.lean, torsoW: J.r.chest * 2,
-    head: pt(J.head),
-    torsoTopY: J.shoulder[1], torsoCY: (J.hip[1] + J.shoulder[1]) / 2,
-    hipY: J.hip[1], shoulderY: J.shoulder[1], feetY: 0,
-    shoulders: { left: pt(Lm.shoulder), right: pt(Rm.shoulder) },
-    hips: { left: pt(Lm.hip), right: pt(Rm.hip) },
-    hands: { left: pt(Lm.hand), right: pt(Rm.hand) },
-    feet: { left: pt(Lm.foot), right: pt(Rm.foot) },
-    knees: { left: pt(Lm.knee), right: pt(Rm.knee) },
-    elbows: { left: pt(Lm.elbow), right: pt(Rm.elbow) },
-    armAngleL: ang(Lm.shoulder, Lm.hand), armAngleR: ang(Rm.shoulder, Rm.hand),
-    legAngleL: ang(Lm.hip, Lm.foot), legAngleR: ang(Rm.hip, Rm.foot),
+    s, headR, lean, torsoW,
+    head: { x: head[0], y: head[1] },
+    torsoTopY: torsoTop[1], torsoCY: torsoC[1],
+    hipY: leanPt(0, hipY)[1], shoulderY: leanPt(0, shoulderY)[1], feetY: 0,
+    shoulders: { left: { x: shL[0], y: shL[1] }, right: { x: shR[0], y: shR[1] } },
+    hips: { left: { x: hipLP[0], y: hipLP[1] }, right: { x: hipRP[0], y: hipRP[1] } },
+    hands: { left: { x: handL[0], y: handL[1] }, right: { x: handR[0], y: handR[1] } },
+    feet: { left: { x: footL[0], y: footL[1] }, right: { x: footR[0], y: footR[1] } },
+    knees: { left: { x: kneeL[0], y: kneeL[1] }, right: { x: kneeR[0], y: kneeR[1] } },
+    elbows: { left: { x: elbowL[0], y: elbowL[1] }, right: { x: elbowR[0], y: elbowR[1] } },
+    armAngleL: -0.28 + finalArmL, armAngleR: 0.28 + finalArmR,
+    legAngleL: legLOver !== null ? legLOver : -legSwing, legAngleR: legROver !== null ? legROver : legSwing,
   };
+}
+
+// Two rounded segments keep the original silhouette, but give each limb an
+// actual bend point. The overlapping joint disc prevents visible gaps during
+// running, jumping, attacks, and emotes.
+function drawArticulatedLimb(ctx, x, y, baseAngle, length, width, color, bend) {
+  const upper = length * 0.51;
+  const lower = length - upper;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(baseAngle);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, 0, width, upper + width * 0.35, width / 2);
+  ctx.fill();
+  ctx.translate(0, upper);
+  ctx.rotate(bend);
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, -width * 0.35, width, lower + width * 0.35, width / 2);
+  ctx.fill();
+  // The joint is the same colour as its limb—not a new costume detail.
+  ctx.beginPath();
+  ctx.arc(0, 0, width * 0.53, 0, Math.PI * 2);
+  ctx.fill();
+  // A very small shaded crease identifies the elbow/knee while retaining the
+  // existing limb colour and clean stick-figure look.
+  ctx.save();
+  ctx.rotate(-bend * 0.5);
+  ctx.strokeStyle = 'rgba(0,0,0,0.24)';
+  ctx.lineWidth = Math.max(1.2, width * 0.16);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-width * 0.22, 0);
+  ctx.lineTo(width * 0.22, 0);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawBrawlhalla(ctx, s, frame, color, state, facing, charData, powerActive, noWeapon = false, emote = null, attackData = null) {
+  // Yellow turns white when enhanced (power active)
+  if (powerActive && charData?.id === 'yellow' && powerActive === 'stat_boost') {
+    color = '#FFFFFF';
+  }
+  // Custom characters support per-part appearance colors
+  const ap = charData?.appearance;
+  const torsoColor = ap?.torso || color;
+  const armColor = ap?.armL ? ap.armL : shadeColor(torsoColor, -45);
+  const legColor = ap?.legL ? ap.legL : shadeColor(torsoColor, -25);
+  const headColor = ap?.head || torsoColor;
+
+  let bob = 0, legSwing = 0, armSwingL = 0, armSwingR = 0, lean = 0;
+  let punchArmL = 0, punchArmR = 0; // for punch animations
+  let legLOver = null, legROver = null; // independent leg angle overrides (emotes)
+
+  if (emote) {
+    const ev = getEmotePoseVars(emote.id, emote.progress, facing);
+    if (ev) {
+      bob = ev.bob; lean = ev.lean; armSwingL = ev.armSwingL; armSwingR = ev.armSwingR;
+      legSwing = ev.legSwing; punchArmL = ev.punchArmL; punchArmR = ev.punchArmR;
+      legLOver = ev.legLOver; legROver = ev.legROver;
+    }
+  } else if (state === 'idle') {
+    // Characters stand still — no bobbing
+    bob = 0;
+    armSwingL = 0;
+    armSwingR = 0;
+  } else if (state === 'moving') {
+    const t = frame * 0.18;
+    bob = Math.abs(Math.sin(t)) * -3;
+    legSwing = Math.sin(t) * 0.65;
+    armSwingL = Math.sin(t) * 0.55;
+    armSwingR = -Math.sin(t) * 0.55;
+    lean = facing * 0.12;
+  } else if (state === 'volleyball_dive') {
+    bob = 4; lean = facing * 0.42; legSwing = 0.34; punchArmL = -0.95; punchArmR = -0.95;
+  } else if (state === 'volleyball_bump') {
+    bob = 2; lean = facing * 0.08; legSwing = 0.08; punchArmL = facing > 0 ? 0.52 : -0.48; punchArmR = facing > 0 ? -0.48 : 0.52;
+  } else if (state === 'volleyball_set') {
+    bob = -1; lean = facing * 0.04; legSwing = -0.04; punchArmL = -1.48; punchArmR = -1.48;
+  } else if (state === 'volleyball_spike') {
+    bob = -8; lean = facing * 0.30; legSwing = 0.42; punchArmL = facing > 0 ? -0.35 : -1.5; punchArmR = facing > 0 ? -1.5 : -0.35;
+  } else if (state === 'volleyball_block') {
+    bob = -5; lean = facing * 0.03; legSwing = -0.15; punchArmL = -1.55; punchArmR = -1.55;
+  } else if (state === 'jumping') {
+    bob = -6;
+    legSwing = -0.4;
+    armSwingL = -0.7;
+    armSwingR = 0.7;
+  } else if (state === 'attacking') {
+    lean = facing * 0.22;
+    // Punch pose — one arm swings forward hard
+    punchArmL = facing > 0 ? -1.4 : 0.2;
+    punchArmR = facing > 0 ? 0.2 : 1.4;
+    legSwing = 0.25;
+  } else if (state === 'superAttack') {
+    const t = frame * 0.22;
+    lean = Math.sin(t) * 0.3;
+    punchArmL = Math.sin(t) * 1.5;
+    punchArmR = Math.cos(t) * 1.5;
+    legSwing = Math.cos(t) * 0.6;
+  } else if (state === 'hitstun') {
+    // Simple limp — no dance
+    bob = 3;
+    lean = -facing * 0.3;
+    armSwingL = 0.6;
+    armSwingR = -0.4;
+    legSwing = -0.3;
+  } else if (state === 'crouching') {
+    // Crouching — lower body, arms tucked
+    bob = 10;
+    legSwing = 0;
+    armSwingL = 0.3;
+    armSwingR = -0.3;
+    lean = 0;
+  }
+
+  // Gen I attacks have authored body motion, not just effect motion.  The
+  // attack effect and the fighter pose use the same progress value, and the
+  // existing facing system swaps the lead limb for left/right attacks.
+  if (charData?.id?.startsWith('g1_') && attackData && (state === 'attacking' || state === 'superAttack')) {
+    const st = attackData.isSuper ? 'super' : (attackData.isHeavy ?
+      ((attackData.sigType === 'upHeavy' || attackData.sigType === 'up') ? 'uh' :
+       (attackData.sigType === 'downHeavy' || attackData.isGroundPound || attackData.sigType === 'down') ? 'dh' : 'sh') :
+      (attackData.sigType === 'up' || attackData.sigType === 'aerial' ? 'us' :
+       attackData.sigType === 'down' || attackData.sigType === 'downNormal' ? 'ds' : 'ss'));
+    const held = Math.max(0, Number(attackData.holdProgress) || 0);
+    const prog = attackData.isSuper ? Math.max(0, Number(attackData.progress) || 0) :
+      (held > 0 && !(Number(attackData.progress) > 0) ? held * 0.55 : Math.max(0, Number(attackData.progress) || 0));
+    const pose = getGen1AttackPose(st, prog, facing, charData.id);
+    armSwingL += pose.punchArmL || 0;
+    armSwingR += pose.punchArmR || 0;
+    legSwing = pose.legSwing || 0;
+    lean += pose.lean || 0;
+    bob += pose.bob || 0;
+  }
+
+  ctx.save();
+  ctx.rotate(lean);
+
+  const headR = s * 0.34;
+  const headCY = -s * 1.7 + bob;
+  const torsoW = s * 0.52;
+  const torsoH = s * 0.72;
+  const torsoX = -torsoW / 2;
+  const torsoY = headCY + headR + s * 0.05;
+  const hipY = torsoY + torsoH;
+  const limbW = s * 0.24;
+  const armLen = s * 0.52;
+  const legLen = s * 0.58;
+
+  ctx.shadowColor = torsoColor;
+  ctx.shadowBlur = 12;
+
+  // ── Legs (drawn behind torso) ──
+  const hipLX = torsoX + torsoW * 0.25;
+  const hipRX = torsoX + torsoW * 0.75;
+  const legColorR = ap?.legR || legColor;
+
+  ctx.shadowBlur = 0;
+  const legAngleL = (legLOver !== null ? legLOver : -legSwing) - 0.07;
+  const legAngleR = (legROver !== null ? legROver : legSwing) + 0.07;
+  const legBendL = state === 'idle' ? 0.16 : 0.30 + Math.sin(frame * 0.18) * 0.22;
+  const legBendR = state === 'idle' ? -0.16 : -0.30 - Math.sin(frame * 0.18) * 0.22;
+  drawArticulatedLimb(ctx, hipLX, hipY, legAngleL, legLen, limbW, legColor, legBendL);
+  drawArticulatedLimb(ctx, hipRX, hipY, legAngleR, legLen, limbW, legColorR, legBendR);
+
+  // ── Torso ──
+  ctx.shadowColor = torsoColor;
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = torsoColor;
+  ctx.beginPath();
+  ctx.roundRect(torsoX, torsoY, torsoW, torsoH, 5);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.beginPath();
+  ctx.roundRect(torsoX + 2, torsoY + 2, torsoW - 4, torsoH * 0.38, 4);
+  ctx.fill();
+
+  // ── Arms (different shade, drawn over torso) ──
+  const shoulderLX = torsoX;
+  const shoulderRX = torsoX + torsoW;
+  const shoulderY = torsoY + torsoH * 0.1;
+  const finalArmL = armSwingL + punchArmL;
+  const finalArmR = armSwingR + punchArmR;
+  const armColorR = ap?.armR || armColor;
+
+  ctx.shadowColor = armColor;
+  ctx.shadowBlur = 6;
+
+  const armBendL = state === 'idle' ? 0.20 : 0.30 + Math.sin(frame * 0.18) * 0.20;
+  const armBendR = state === 'idle' ? -0.20 : -0.30 - Math.sin(frame * 0.18) * 0.20;
+  drawArticulatedLimb(ctx, shoulderLX, shoulderY, -0.28 + finalArmL, armLen, limbW, armColor, armBendL);
+  drawArticulatedLimb(ctx, shoulderRX, shoulderY, 0.28 + finalArmR, armLen, limbW, armColorR, armBendR);
+
+  // ── Head ──
+  ctx.shadowColor = headColor;
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = headColor;
+  ctx.beginPath();
+  ctx.arc(0, headCY, headR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  // Highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.beginPath();
+  ctx.arc(-headR * 0.22, headCY - headR * 0.28, headR * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+
+  // No eyes: character faces stay clean, as in the supplied reference art.
+
+  ctx.shadowBlur = 0;
+  ctx.restore();
 }
 
 function drawSpirit(ctx, s, frame, color, charData) {
@@ -776,30 +987,30 @@ export function drawDoubleJumpParticles(ctx, particles, cameraOffX = 0, cameraOf
 
 // ─── Super Move Name Flash ───────────────────────────────────────────────────
 export function drawSuperFlash(ctx, canvasW, canvasH, name, color, progress) {
-  if (!ctx || !Number.isFinite(canvasW) || !Number.isFinite(canvasH) || canvasW <= 0 || canvasH <= 0 || !Number.isFinite(progress)) return;
   if (progress > 0.45) return; // only show during first half
-  const t = Math.max(0, progress) / 0.45;
+  const t = progress / 0.45;
   const alpha = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
   ctx.save();
-  try {
-    // Keep the callout compact and transparent so the stage remains visible.
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.9));
-    ctx.textAlign = 'center';
-    ctx.shadowColor = color || '#FFFFFF';
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `bold 18px Orbitron, sans-serif`;
-    ctx.fillText(name?.toUpperCase() || 'SUPER', canvasW / 2, canvasH * 0.22, Math.max(1, Math.min(canvasW - 32, 360)));
-    ctx.globalAlpha *= 0.75;
-    ctx.strokeStyle = color || '#FFFFFF';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(canvasW / 2 - 54, canvasH * 0.22 + 8);
-    ctx.lineTo(canvasW / 2 + 54, canvasH * 0.22 + 8);
-    ctx.stroke();
-  } finally {
-    ctx.restore();
-  }
+  ctx.globalAlpha = alpha;
+
+  // Screen tint
+  ctx.fillStyle = color + '22';
+  ctx.fillRect(0, 0, canvasW, canvasH);
+
+  // Name text
+  ctx.textAlign = 'center';
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 30;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `bold 38px Orbitron, sans-serif`;
+  ctx.fillText(name?.toUpperCase() || 'SUPER', canvasW / 2, canvasH / 2 - 10);
+
+  ctx.fillStyle = color;
+  ctx.font = `bold 16px Orbitron, sans-serif`;
+  ctx.fillText('SUPER MOVE', canvasW / 2, canvasH / 2 + 18);
+
+  ctx.shadowBlur = 0;
+  ctx.restore();
 }
 
 // ─── Sig glow ring (makes sigs more visible) ─────────────────────────────────
@@ -1071,7 +1282,6 @@ function drawResonanceConstructAttack(ctx, x, y, attack, progress, facing, color
 }
 
 export function drawAttackEffect(ctx, x, y, attack, progress, facing, color, isNormal = false, charId = '', power = null, powerActive = null) {
-  if (attack && (attack._mv || (mvHasRoster(charId) && !isLegacyPurpleMove(charId, attack)))) return; // never stack legacy art over a Move Engine move
   if (attack?.resonanceFamily) {
     // The actual construct weapon is animated in-hand by drawConstructWeapon.
     // Do not draw a second unrelated generic blade/line overlay here.
@@ -1090,12 +1300,29 @@ export function drawAttackEffect(ctx, x, y, attack, progress, facing, color, isN
     return;
   }
 
-  // Keep the per-character authored attack art clean. The former combat-spec
-  // visualization painted an unwanted generic line and half-circle over moves.
+  // The combat spec is the source shared by collision and visible move art.
+  // This layer adds the documented contact path over each character's existing
+  // bespoke effects, rather than replacing all moves with one generic flash.
+  const documentedSpec = attack?.spec || getAttackSpecForData(charId, attack);
+  if (documentedSpec) {
+    if (attack.isSuper || documentedSpec.kind === 'super') drawSpecSuper(ctx, x, y, color, progress, documentedSpec, facing);
+    else drawSpecAttack(ctx, x, y, color, progress, facing, documentedSpec);
+  }
+
   const isGen1 = String(charId || '').startsWith('g1_');
   const isGen2 = String(charId || '').startsWith('g2_');
   const isGen3 = String(charId || '').startsWith('g3_');
-  // Do not add generic circular glows over authored attacks.
+  // Generic glow is intentionally disabled for Gen I: every visible attack
+  // shape is authored directly, so there is no misleading extra hitbox-looking ring.
+  if (!isGen1 && !isGen2 && !isGen3) {
+    if (attack.isHeavy) {
+      ctx.globalAlpha = (1 - progress) * 0.3;
+      drawSigGlowRing(ctx, x, y - 15, color, 35 + progress * 10);
+      ctx.globalAlpha = 1;
+    }
+    ctx.globalAlpha = (1 - progress) * 0.2;
+    drawSigGlowRing(ctx, x, y - 15, color, attack.isHeavy ? 30 + progress * 10 : 25 + progress * 8);
+  }
   ctx.globalAlpha = Math.max(0, 1 - progress * 1.2);
 
   const p = progress;
@@ -1210,82 +1437,100 @@ function drawEmiSwordSwing(ctx, x, y, attack, progress, facing) {
   ctx.restore();
 }
 
-// Normal attacks: the fighter's own animated arm/leg throws the strike (see stickman.js).
-// This only adds a short speed-streak that shows the strike path and reach.
+// Clean punch/kick animation — NO circles, just limb extension
 function drawNormalAttack(ctx, x, y, attack, progress, facing, color) {
-  const p = Math.max(0, Math.min(1, progress));
-  const alpha = Math.sin(p * Math.PI);
-  if (alpha <= 0.02) return;
-  const reach = Math.min(70, Math.max(28, (attack.range || 60) * 0.55));
-  const head = reach * (1 - Math.pow(1 - p, 2));          // streak head eases out
-  const tail = reach * Math.max(0, p - 0.35) * 0.9;        // tail trails behind
-  let lines;
-  if (attack.sigType === 'down' || attack.sigType === 'downNormal' || attack.type === 'downNormal') {
-    lines = [[22, -22, 1, 0.12], [20, -14, 1, 0.05], [18, -7, 1, 0]];
-  } else if (attack.sigType === 'aerial' || attack.type === 'aerialNormal') {
-    lines = [[16, -40, 1, 0.45], [14, -32, 1, 0.45], [12, -24, 1, 0.45]];
-  } else if (attack.sigType === 'up') {
-    lines = [[8, -52, 0, -1], [14, -50, 0, -1], [2, -50, 0, -1]];
-  } else {
-    lines = [[26, -58, 1, 0], [24, -51, 1, 0], [22, -44, 1, 0]];
-  }
-  ctx.save();
-  ctx.globalAlpha = alpha * 0.55;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.lineCap = 'round';
+  const armColor = shadeColor(color, -45);
+  const p = progress;
+  const alpha = Math.sin(p * Math.PI); // in-out fade
+
+  ctx.globalAlpha = alpha;
   ctx.shadowColor = color;
-  ctx.shadowBlur = 6;
-  for (const [ox, oy, dx, dy] of lines) {
-    const bx = x + facing * ox;
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = armColor;
+
+  const s = 36; // base scale
+  const limbW = s * 0.24;
+  const armLen = s * 0.52;
+
+  if (attack.sigType === 'down' || attack.type === 'downNormal') {
+    // Downward kick
+    const kickExt = p * 40;
+    ctx.save();
+    ctx.translate(x + facing * 8, -30 + kickExt * 0.5);
+    ctx.rotate(facing * (0.8 + p * 0.4));
     ctx.beginPath();
-    ctx.moveTo(bx + facing * dx * tail, y + oy + dy * tail);
-    ctx.lineTo(bx + facing * dx * head, y + oy + dy * head);
-    ctx.stroke();
+    ctx.roundRect(-limbW / 2, 0, limbW, armLen + kickExt, limbW / 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (attack.sigType === 'aerial' || attack.type === 'aerialNormal') {
+    // Aerial kick — leg extends outward
+    const kickExt = p * 35;
+    ctx.save();
+    ctx.translate(x + facing * 6, -24);
+    ctx.rotate(facing * (-0.3 - p * 0.8));
+    ctx.beginPath();
+    ctx.roundRect(-limbW / 2, 0, limbW, armLen + kickExt, limbW / 2);
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Side punch — arm extends forward
+    const punchExt = p * 42;
+    ctx.save();
+    ctx.translate(x + facing * (18 + punchExt * 0.4), -38);
+    ctx.rotate(facing === 1 ? -0.2 : 0.2);
+    ctx.beginPath();
+    ctx.roundRect(-limbW / 2, 0, limbW, armLen * 0.7 + punchExt * 0.6, limbW / 2);
+    ctx.fill();
+    // Fist
+    ctx.fillStyle = armColor;
+    ctx.beginPath();
+    ctx.arc(0, armLen * 0.7 + punchExt * 0.6, limbW * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
-  ctx.restore();
+
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
 }
 
 export function drawSuperEffect(ctx, x, y, color, progress, charName = '', charId = '', facing = 1) {
-  if (!ctx || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(progress)) return;
-  if (mvHasRoster(charId)) return;                        // roster supers are painted by the move engine inside drawStickman
-  const p = Math.max(0, Math.min(1, progress));
   ctx.save();
   const isG1 = String(charId || '').startsWith('g1_');
   const isG2 = String(charId || '').startsWith('g2_');
   const isG3 = String(charId || '').startsWith('g3_');
   try {
-    // Some legacy signature art contains screen-sized sweeps and filled
-    // polygons. Keep every super visual inside a local arena radius so a hit
-    // cannot paint over the entire gameplay view or replace its backdrop.
-    ctx.beginPath();
-    ctx.arc(x, y - 18, 230, 0, Math.PI * 2);
-    ctx.clip();
     // Small local activation flash only. There is deliberately NO universal
     // circular hitbox visual: the hitbox is defined by the actual super shape.
-    if (p < 0.1) {
-      ctx.globalAlpha = (0.1 - p) / 0.1 * 0.22;
+    if (progress < 0.1) {
+      ctx.globalAlpha = (0.1 - progress) / 0.1 * 0.28;
       ctx.fillStyle = color;
       ctx.beginPath(); ctx.arc(x, y - 18, 70, 0, Math.PI * 2); ctx.fill();
     }
 
     if (isG1 || isG2 || isG3) {
-      // Keep the authored scale for the legacy generations while clipping
-      // unusually large sweeps to the local arena region above.
-      drawCharSuper(ctx, x, y, color || '#FFFFFF', p, charId, facing || 1);
+      // Gen I supers are authored at their final world scale so the visual and
+      // exact collision geometry occupy the same pixels.
+      drawCharSuper(ctx, x, y, color, progress, charId, facing || 1);
     } else {
+      ctx.beginPath();
+      ctx.arc(x, y - 18, 220, 0, Math.PI * 2);
+      ctx.clip();
       ctx.translate(x, y - 18);
       ctx.scale(0.35, 0.35);
       ctx.translate(-x, -(y - 18));
-      drawCharSuper(ctx, x, y, color || '#FFFFFF', p, charId, facing || 1);
+      drawCharSuper(ctx, x, y, color, progress, charId, facing || 1);
     }
   } catch (err) {
-    // A malformed optional effect is skipped; never replace the stage with a
-    // giant fallback flash and never let an effect error escape the renderer.
-    return;
-  } finally {
+    // A malformed optional character super must never crash the match renderer.
     ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - progress) * 0.55;
+    ctx.fillStyle = color || '#FFFFFF';
+    ctx.beginPath(); ctx.arc(x, y - 36, 24 + progress * 30, 0, Math.PI * 2); ctx.fill();
   }
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 // Yellow — Sonic Overdrive: speed rings erupting outward, horizontal lightning streaks
 function drawSuper_Yellow(ctx, x, y, color, p) {
@@ -1727,196 +1972,11 @@ export function drawTimer(ctx, canvasWidth, seconds) {
   ctx.shadowColor = urgent ? '#FF4444' : '#FFFFFF';
   ctx.shadowBlur = urgent ? 18 : 6;
   ctx.fillStyle = urgent ? '#FF6666' : '#FFFFFF';
-  ctx.font = `bold 24px Orbitron, sans-serif`;
-  ctx.textAlign = 'right';
+  ctx.font = `bold 32px Orbitron, sans-serif`;
+  ctx.textAlign = 'center';
   const mins = Math.floor(Math.max(0, seconds) / 60);
   const secs = Math.floor(Math.max(0, seconds) % 60);
-  ctx.fillText(`${mins}:${secs.toString().padStart(2, '0')}`, canvasWidth - 18, 32);
-  ctx.restore();
-}
-
-// Small, screen-space match status row used by active fight HUDs. The circle
-// uses the fighter's configured character color; the adjacent P# identifies
-// the actual local/server slot independently of that color.
-function mixRgb(a, b, amount) {
-  const parse = value => {
-    const hex = String(value || '').replace('#', '');
-    const full = hex.length === 3 ? hex.split('').map(c => c + c).join('') : hex;
-    const n = Number.parseInt(full, 16);
-    return Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [255, 255, 255];
-  };
-  const aa = parse(a), bb = parse(b);
-  return `rgb(${aa.map((v, i) => Math.round(v + (bb[i] - v) * amount)).join(',')})`;
-}
-
-function stockDamageColor(damage) {
-  const stops = [[0, '#FFFFFF'], [40, '#36E77B'], [100, '#FFE34D'], [180, '#FF3D43'], [320, '#4B061B']];
-  const value = Math.max(0, Math.min(320, Number(damage) || 0));
-  for (let i = 1; i < stops.length; i++) {
-    if (value <= stops[i][0]) {
-      const [from, fromColor] = stops[i - 1];
-      const [to, toColor] = stops[i];
-      return mixRgb(fromColor, toColor, (value - from) / (to - from));
-    }
-  }
-  return stops[stops.length - 1][1];
-}
-
-export function drawPlayerStatusIndicator(ctx, { x, y, playerNumber, color, stats = '', name = '', fighter = null, stocks: stockCount, damage: damageValue }) {
-  const width = 238;
-  const height = 50;
-  const safeColor = color || fighter?.char?.color || '#D7D8E0';
-  const statText = String(stats || '');
-  const stocks = fighter?.stocks ?? stockCount;
-  const damage = fighter?.damage ?? damageValue ?? 0;
-  const secondary = statText.replace(/^[·|]\s*|\s*[·|]$/g, '').trim();
-  ctx.save();
-  ctx.fillStyle = 'rgba(6, 8, 20, 0.46)';
-  ctx.beginPath();
-  ctx.roundRect(x, y, width, height, 12);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,.14)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  // The circle uses the configured character color; the stock numeral itself
-  // tracks damage continuously through the white→green→maroon ramp.
-  ctx.fillStyle = safeColor;
-  ctx.beginPath();
-  ctx.arc(x + 27, y + height / 2, 20, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,.78)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  if (stocks != null) {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = stockDamageColor(damage);
-    ctx.font = '900 25px Orbitron, sans-serif';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(3,5,12,.88)';
-    ctx.shadowColor = 'rgba(0,0,0,.42)';
-    ctx.shadowBlur = 4;
-    const stockLabel = String(Math.max(0, Math.floor(Number(stocks) || 0)));
-    ctx.strokeText(stockLabel, x + 27, y + height / 2 + 1);
-    ctx.fillText(stockLabel, x + 27, y + height / 2 + 1);
-    ctx.shadowBlur = 0;
-  }
-
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = safeColor;
-  ctx.font = 'bold 8px Orbitron, sans-serif';
-  ctx.fillText(`P${playerNumber}`, x + 54, y + 13, 23);
-  ctx.fillStyle = 'rgba(255,255,255,.96)';
-  ctx.font = '700 10px Rajdhani, sans-serif';
-  ctx.fillText(String(name || '').toUpperCase(), x + 79, y + 13, 88);
-
-  if (fighter) drawCompactPlayerMeters(ctx, fighter, x + 171, y + 8, 56);
-
-  const damageLabel = fighter?.damage != null || damageValue != null ? `${Math.floor(Math.max(0, Number(damage) || 0))}%` : '';
-  const lowerLabel = [damageLabel, secondary].filter(Boolean).join('  ·  ');
-  ctx.fillStyle = 'rgba(255,255,255,.82)';
-  ctx.font = 'bold 9px Orbitron, sans-serif';
-  ctx.fillText(lowerLabel, x + 55, y + 35, width - 65);
-  ctx.restore();
-}
-
-// Draw a compact edge badge for a target whose transformed world position is
-// outside the active viewport. Call while the world camera transform is active;
-// `screenX/screenY` can be supplied by renderers that already converted it.
-export function drawOffscreenIndicator(ctx, {
-  x, y, screenX, screenY, label = 'P', color = '#FFD84A', viewport = null,
-  margin = 34,
-}) {
-  if (!ctx || !Number.isFinite(screenX ?? x) || !Number.isFinite(screenY ?? y)) return false;
-  let sx = screenX, sy = screenY;
-  if (!Number.isFinite(sx) || !Number.isFinite(sy)) {
-    const transform = ctx.getTransform?.();
-    if (transform) {
-      sx = transform.a * x + transform.c * y + transform.e;
-      sy = transform.b * x + transform.d * y + transform.f;
-    } else { sx = x; sy = y; }
-  }
-  const canvasW = ctx.canvas?.width || 0, canvasH = ctx.canvas?.height || 0;
-  const box = viewport || { x: 0, y: 0, w: canvasW, h: canvasH };
-  if (![sx, sy, box.x, box.y, box.w, box.h].every(Number.isFinite) || box.w < 40 || box.h < 40) return false;
-  const inset = Math.max(22, Math.min(margin, box.w / 3, box.h / 3));
-  if (sx >= box.x + inset && sx <= box.x + box.w - inset && sy >= box.y + inset && sy <= box.y + box.h - inset) return false;
-
-  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
-  const dx = sx - cx, dy = sy - cy;
-  if (Math.abs(dx) + Math.abs(dy) < 0.001) return false;
-  const tx = Math.abs(dx) > 0.001 ? (box.w / 2 - inset) / Math.abs(dx) : Infinity;
-  const ty = Math.abs(dy) > 0.001 ? (box.h / 2 - inset) / Math.abs(dy) : Infinity;
-  const t = Math.min(tx, ty);
-  const edgeX = cx + dx * t, edgeY = cy + dy * t;
-  const angle = Math.atan2(dy, dx), ux = Math.cos(angle), uy = Math.sin(angle);
-  const badgeX = edgeX - ux * 18, badgeY = edgeY - uy * 18;
-
-  ctx.save();
-  try {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = 1;
-    // Directional triangle points from the badge toward the off-screen target.
-    ctx.translate(edgeX, edgeY);
-    ctx.save();
-    ctx.rotate(angle);
-    ctx.fillStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 10;
-    ctx.beginPath();
-    ctx.moveTo(2, 0); ctx.lineTo(-10, -7); ctx.lineTo(-8, 0); ctx.lineTo(-10, 7);
-    ctx.closePath(); ctx.fill();
-    ctx.restore();
-
-    // Lens badge stays upright while the triangle follows the target direction.
-    ctx.translate(badgeX - edgeX, badgeY - edgeY);
-    const text = String(label).slice(0, 5).toUpperCase();
-    const width = Math.max(38, 24 + text.length * 6.5);
-    ctx.fillStyle = 'rgba(8,12,26,0.94)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.roundRect(-width / 2, -12, width, 24, 12); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(-width / 2 + 11, 0, 5, 0, Math.PI * 2);
-    ctx.fillStyle = color; ctx.fill();
-    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(-width / 2 + 11, 0, 2, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#FFFFFF'; ctx.font = 'bold 9px Orbitron, sans-serif';
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, -width / 2 + 20, 0);
-  } finally {
-    ctx.restore();
-  }
-  return true;
-}
-
-// Two compact, unlabeled meters sit beside the fighter name. Super is always
-// above power; power follows the character's configured color.
-export function drawCompactPlayerMeters(ctx, fighter, x, y, requestedWidth = 62) {
-  if (!fighter) return;
-  const barWidth = requestedWidth;
-  const barHeight = 4;
-  const hasPowerState = Number.isFinite(Number(fighter.powerCooldown));
-  const powerMax = Math.max(1, fighter._maxPowerCooldown || fighter.powerCooldown || 300);
-  const power = !hasPowerState ? 0 : fighter.powerCooldown > 0
-    ? Math.max(0, Math.min(1, 1 - fighter.powerCooldown / powerMax))
-    : 1;
-  const superValue = Math.max(0, Math.min(1, (fighter.superMeter || 0) / Math.max(1, fighter.maxSuper || 1)));
-
-  ctx.save();
-  [['#FFD447', superValue], [fighter.char?.color || '#7EE6A5', power]].forEach(([color, value], index) => {
-    const rowY = y + index * 8;
-    ctx.fillStyle = 'rgba(5,8,20,.72)';
-    ctx.beginPath(); ctx.roundRect(x, rowY, barWidth, barHeight, 2); ctx.fill();
-    if (value > 0) {
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = value >= 1 ? 4 : 0;
-      ctx.beginPath(); ctx.roundRect(x, rowY, barWidth * value, barHeight, 2); ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-  });
+  ctx.fillText(`${mins}:${secs.toString().padStart(2, '0')}`, canvasWidth / 2, 40);
   ctx.restore();
 }
 
@@ -2036,13 +2096,7 @@ export function drawPlatforms(ctx, platforms, frame = 0, mapId = 'splitcity') {
     // Freehand collision segments are physics-only. The original stroke is
     // rendered once by the stage/match renderer.
     if (p?._freehandSegment || p?._artCollisionOnly) return;
-    if (mapId === 'splitcity' && (p?._splitCityMain || p.material === 'split_city_joined') && drawJoinedSplitCityPlatform(ctx, p)) return;
-    if (mapId === 'silvermansion' && p?._silverMansionMain) { drawSilverMansionPlatform(ctx, p, 'main'); return; }
-    if (mapId === 'silvermansion' && p?._silverMansionDropthrough) { drawSilverMansionPlatform(ctx, p, 'dropthrough'); return; }
-    if (mapId === 'silvermansion' && p?._silverMansionTall) { drawSilverMansionPlatform(ctx, p, 'tall'); return; }
-    if (p?._splitCityDropthrough || (mapId === 'splitcity' && p.material === 'split_city_dropthrough')) {
-      if (drawSplitCityDropthroughPlatform(ctx, p)) return;
-    }
+    if (mapId === 'splitcity' && p.material === 'split_city_joined' && drawJoinedSplitCityPlatform(ctx, p)) return;
     const isMain = p.h >= 18;
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath();
@@ -2106,7 +2160,7 @@ export function drawPlatforms(ctx, platforms, frame = 0, mapId = 'splitcity') {
 // the stage while the first drawPlatforms pass remains behind the characters.
 export function drawSplitCityPlatformForeground(ctx, platforms, mapId = 'splitcity') {
   if (mapId !== 'splitcity' || !Array.isArray(platforms)) return;
-  const main = platforms.find((p) => p?._splitCityMain || p?.material === 'split_city_joined');
+  const main = platforms.find((p) => p?.material === 'split_city_joined');
   if (main) drawJoinedSplitCityPlatform(ctx, main, true);
 }
 

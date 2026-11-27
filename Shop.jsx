@@ -13,7 +13,6 @@ import { formatNumber } from './formatNumber.js';
 import { PAID_PACKS } from './shopPacks.js';
 import { PROFILE_TITLES, getTitleColor, ownsTitle } from './profileTitles.js';
 import { charPrice, charCategory, charEra, CATEGORY_COLORS } from './charPrices.js';
-import { CROSSOVERS, crossoversForChar, getCrossoverColor } from './crossovers.js';
 import { SHIKIGAMI, getShikigami, getShikigamiStat } from './shikigami.js';
 import { EMOTES as ALL_EMOTES, getEmoteById } from './emotes.js';
 import EmotePreview from './EmotePreview.jsx';
@@ -42,7 +41,6 @@ const SHOP_CATEGORY_GROUPS = [
     { id: 'kits', label: 'Sport kits', icon: 'game' },
     { id: 'emotes', label: 'Emotes', icon: 'heart' },
     { id: 'killfx', label: 'KO effects', icon: 'fire' },
-    { id: 'crossovers', label: 'Crossovers', icon: 'layers' },
     { id: 'shikigami', label: 'Shikigami', icon: 'star' },
     { id: 'titles', label: 'Titles', icon: 'tag' },
   ] },
@@ -57,7 +55,6 @@ const SHOP_CATEGORY_META = {
   characters: { group: 'ROSTER', title: 'Fighters', description: 'Expand your roster with fighters from every generation.' },
   emotes: { group: 'COSMETICS', title: 'Emotes', description: 'Add expressions and celebrations to your in-match emote wheel.' },
   killfx: { group: 'COSMETICS', title: 'KO effects', description: 'Choose the effect displayed when you score a knockout.' },
-  crossovers: { group: 'COSMETICS', title: 'Crossovers', description: 'Browse alternate looks and their matching effects.' },
   shikigami: { group: 'COSMETICS', title: 'Shikigami', description: 'Find a companion to follow your fighter.' },
   titles: { group: 'COSMETICS', title: 'Titles', description: 'Equip a title to show beside your player name.' },
   paid: { group: 'MORE', title: 'Paid packs', description: 'Optional packs and support items. Checkout is not yet connected.' },
@@ -318,48 +315,6 @@ export default function Shop({ progress, onBuy, onEquip, onBuySkin, onEquipSkin,
                   <button onClick={() => { if (coins >= k.price) { onBuyKillFX(k.id); setPendingPurchase({ label: k.name, equip: () => onEquipKillFX(k.id), isOwned: p => (p?.ownedKillFX || []).includes(k.id) }); } }}
                     disabled={coins < k.price}
                     className={`px-3 py-1 rounded font-heading text-[10px] w-full ${coins >= k.price ? 'bg-primary text-primary-foreground hover:opacity-80' : 'bg-muted text-muted-foreground cursor-not-allowed'}`}>
-                    BUY
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      )}
-
-      {/* Crossovers tab */}
-      {shopTab === 'crossovers' && (
-      <div>
-        <p className="text-[10px] font-heading text-muted-foreground mb-2">CROSSOVERS — Thematic event skins that transform character visuals & attack colors. Hover a character to see their crossovers.</p>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {CROSSOVERS.map(cx => {
-            const isOwned = (progress?.ownedCrossovers || []).includes(cx.id);
-            const isEquipped = (progress?.equippedCrossovers || {})[cx.charId] === cx.id;
-            const char = ALL.find(c => c.id === cx.charId);
-            return (
-              <div key={cx.id} className={`bg-card border-2 rounded-xl p-3 flex flex-col items-center ${isEquipped ? 'border-accent' : 'border-border'}`}>
-                <div className="flex items-center gap-2 mb-1">
-                  <div className="w-10 h-10 rounded-full" style={{ backgroundColor: cx.colorMap.primary, boxShadow: `0 0 12px ${cx.colorMap.primary}` }} />
-                  <div className="text-left">
-                    <p className="font-heading text-sm text-foreground">{cx.name}</p>
-                    <p className="text-[9px] text-muted-foreground">{char?.name} · {cx.event}</p>
-                  </div>
-                </div>
-                <p className="text-[9px] text-muted-foreground text-center mb-1">Origin: {cx.origin}</p>
-                <p className="text-[8px] text-muted-foreground text-center mb-2 flex-1">{cx.desc}</p>
-                <div className="flex gap-1 mb-2">
-                  <div className="w-4 h-4 rounded" style={{ backgroundColor: cx.colorMap.primary }} title="Primary" />
-                  <div className="w-4 h-4 rounded" style={{ backgroundColor: cx.colorMap.secondary }} title="Secondary" />
-                  <div className="w-4 h-4 rounded" style={{ backgroundColor: cx.colorMap.attack }} title="Attack" />
-                </div>
-                <p className="text-[10px] text-accent font-heading mb-2">{cx.price} <GameIcon icon="star" size={14} /></p>
-                {isOwned ? (
-                  <span className="px-3 py-1 rounded font-heading text-[10px] w-full bg-secondary text-secondary-foreground text-center block"><GameIcon icon="check" size={14} /> OWNED</span>
-                ) : (
-                  <button onClick={() => { if (coins >= cx.price) { onBuyCrossover?.(cx.id); setPendingPurchase({ label: cx.name, equip: () => onEquipCrossover?.(cx.charId, cx.id), isOwned: p => (p?.ownedCrossovers || []).includes(cx.id) }); } }}
-                    disabled={coins < cx.price}
-                    className={`px-3 py-1 rounded font-heading text-[10px] w-full ${coins >= cx.price ? 'bg-primary text-primary-foreground hover:opacity-80' : 'bg-muted text-muted-foreground cursor-not-allowed'}`}>
                     BUY
                   </button>
                 )}

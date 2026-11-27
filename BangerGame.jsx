@@ -14,7 +14,6 @@ import { universalBangerDecision } from './botIntelligence.js';
 import GameIcon from "./GameIcon.jsx";
 import PauseMenu from './PauseMenu.jsx';
 import { MatchPausePortal, MatchPauseButtonPortal } from './PauseLayerPortal.jsx';
-import { drawOffscreenIndicator } from './renderer.js';
 
 import GameCanvasPortal from './GameCanvasPortal.jsx';
 // ── Banger — Element 6 Original ──
@@ -135,11 +134,7 @@ export default function BangerGame({
     return () => { try { music.clearMatchSeed(); } catch {} music.stop(); };
   }, [musicVolume, sfxVolume]);
 
-  useEffect(() => {
-    window.__el6GameplayActive = Boolean(started && !stRef.current?.done);
-    window.__el6GameplayCaptureActive = Boolean(started && !stRef.current?.done);
-    return () => { window.__el6GameplayActive = false; window.__el6GameplayCaptureActive = false; };
-  }, [started]);
+  useEffect(() => { window.__el6GameplayActive = true; return () => { window.__el6GameplayActive = false; }; }, []);
 
   const sigKeys = (side) => {
     if (side === 1) { const ks = [kb.p1.sig.toLowerCase()]; if (p2IsCPU) ks.push(kb.p2.sig.toLowerCase()); return ks; }
@@ -187,8 +182,9 @@ export default function BangerGame({
         lanConnection.sendMessage({ type: 'key', key: rk, down: false });
       }
     };
+    let lanUnsubscribe = null;
     if (lanConnection) {
-      lanConnection.onMessage((msg) => {
+      lanUnsubscribe = lanConnection.onMessage((msg) => {
       if (msg?.type === 'key') {
           remoteKeysProc.current = true;
           const k = msg.key.toLowerCase();
@@ -209,7 +205,7 @@ export default function BangerGame({
       });
     }
     window.addEventListener('keydown', kd); window.addEventListener('keyup', ku);
-    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
+    return () => { lanUnsubscribe?.(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); };
     // eslint-disable-next-line
   }, [p1IsCPU, p2IsCPU, lanConnection, lanRole, localScheme, settings]);
 
@@ -333,7 +329,7 @@ export default function BangerGame({
     if (s.phase === 'flight') {
       const b = s.ball;
       b.vy += GRAV; b.x += b.vx; b.y += b.vy; b.spin += b.vx * 0.05;
-      b.trail = [];
+      b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 10) b.trail.shift();
       // net collision (swept)
       const prevX = b.x - b.vx, prevY = b.y - b.vy;
       const crossed = (prevX < NET_X && b.x >= NET_X) || (prevX > NET_X && b.x <= NET_X);
@@ -455,8 +451,6 @@ export default function BangerGame({
   }
 
   function finishMatch() {
-    window.__el6GameplayActive = false;
-  window.__el6GameplayCaptureActive = false;
     if (paid.current) return; paid.current = true;
     const s = stRef.current;
     setTimeout(() => onResult?.({
@@ -483,10 +477,6 @@ export default function BangerGame({
     drawTeam(ctx, s, 2, p2Chars, p2Elements, TEAM_COLOR_P2);
     drawBall(ctx, s);
     if (s.phase === 'aim') drawAimArrow(ctx, s);
-    [...(s.t1 || []).map((p, i) => ({ p, label: `P${i + 1}`, color: p.char?.color || TEAM_COLOR_P1 })),
-      ...(s.t2 || []).map((p, i) => ({ p, label: `P${i + 1 + (s.t1?.length || 0)}`, color: p.char?.color || TEAM_COLOR_P2 }))]
-      .forEach(({ p, label, color }) => { if (!p.dead) drawOffscreenIndicator(ctx, { x: p.x, y: p.y - 32, label, color }); });
-    if (s.ball?.alive) drawOffscreenIndicator(ctx, { x: s.ball.x, y: s.ball.y, label: 'BALL', color: '#FFE28A' });
     ctx.save();
     ctx.translate(-OFFSET_X, 0);
     drawHUD(ctx, s);
@@ -532,7 +522,7 @@ export default function BangerGame({
         ctx.save(); ctx.globalAlpha = 0.3;
         ctx.fillStyle = '#1a1a22'; ctx.fillRect(p.baseX - 14, FLOOR - 56, 28, 56);
         ctx.strokeStyle = '#FF3355'; ctx.lineWidth = 2; ctx.strokeRect(p.baseX - 14, FLOOR - 56, 28, 56);
-        ctx.fillStyle = '#FF3355'; ctx.font = 'bold 20px Orbitron'; ctx.textAlign = 'center'; ctx.fillText('', p.baseX, FLOOR - 24);
+        ctx.fillStyle = '#FF3355'; ctx.font = 'bold 20px Orbitron'; ctx.textAlign = 'center'; ctx.fillText('✖', p.baseX, FLOOR - 24);
         ctx.restore(); return;
       }
       const ch = charAt(side, p.slot);
@@ -553,7 +543,7 @@ export default function BangerGame({
       return;
     }
     if (!b.alive && s.phase !== 'drop' && s.phase !== 'flight' && s.phase !== 'roll' && s.phase !== 'aim') return;
-    
+    for (let i = 0; i < b.trail.length; i++) { const t = b.trail[i]; ctx.globalAlpha = (i / b.trail.length) * 0.3; ctx.fillStyle = '#FFEECC'; ctx.beginPath(); ctx.arc(t.x, t.y, 8, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#FFEECC'; ctx.shadowColor = '#FFCC66'; ctx.shadowBlur = 12; ctx.beginPath(); ctx.arc(b.x, b.y, 9, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
     ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.spin); ctx.strokeStyle = '#DDA044'; ctx.lineWidth = 1.2; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(0, 0, 7, i * 2.094, i * 2.094 + 1.05); ctx.stroke(); } ctx.restore();
@@ -590,7 +580,7 @@ export default function BangerGame({
     const a1 = alivePlayers(1).length, a2 = alivePlayers(2).length;
     ctx.textAlign = 'left'; ctx.fillStyle = TEAM_COLOR_P1; ctx.font = 'bold 16px Orbitron'; ctx.fillText(`BLUE ${a1}/3`, 14, 23);
     ctx.textAlign = 'right'; ctx.fillStyle = TEAM_COLOR_P2; ctx.fillText(`${a2}/3 RED`, CW - 14, 23);
-    ctx.textAlign = 'center'; ctx.fillStyle = '#FF4D6D'; ctx.font = 'bold 10px Orbitron'; ctx.fillText(' BANGER — ELEMENT 6 ORIGINAL', CW / 2, 19);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#FF4D6D'; ctx.font = 'bold 10px Orbitron'; ctx.fillText('💥 BANGER — ELEMENT 6 ORIGINAL', CW / 2, 19);
     ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '10px Orbitron';
     const hint = p2IsCPU ? 'P1:  , (or V) STRIKE   ·   . (or C) BANGER   ·   time the arrow (60°-120°)' : 'P1: , Strike  . Banger    |    P2: V Strike  C Banger';
     ctx.fillText(hint, 14, CH - 10);
@@ -598,13 +588,13 @@ export default function BangerGame({
 
   return (
     <div className="relative flex flex-col items-center gap-2 w-full">
-      <button onClick={onQuit} className="el6-sport-quit-bottom-right px-3 py-1 bg-secondary text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon icon="info" size={14} /> Quit</button>
+      <button onClick={onQuit} className="el6-sport-quit-bottom-right px-3 py-1 bg-secondary text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon emoji="←" size={14} /> Quit</button>
       <MatchPauseButtonPortal>
         <button onClick={() => { pausedRef.current = !pausedRef.current; setPaused(pausedRef.current); }} className="el6-controller-pause-trigger el6-banger-pause-button el6-match-pause-button el6-sport-pause-bottom-right px-3 py-1.5 bg-black/60 text-white rounded font-heading text-xs border border-white/20">{paused ? 'RESUME' : 'PAUSE (ESC)'}</button>
       </MatchPauseButtonPortal>
       {paused && <MatchPausePortal><PauseMenu onResume={() => { pausedRef.current = false; setPaused(false); }} onQuit={onQuit} /></MatchPausePortal>}
       <GameCanvasPortal>
-        <canvas ref={canvasRef} width={CANVAS_W} height={CANVAS_H} data-e6-game-canvas="true" className="el6-match-canvas el6-sport-canvas rounded-lg shadow-2xl w-full"
+        <canvas ref={canvasRef} width={CANVAS_W} height={CANVAS_H} className="el6-sport-canvas rounded-lg shadow-2xl w-full"
                 style={{ width: '100%', maxWidth: CANVAS_W + 'px', height: 'auto', aspectRatio: '16 / 9', background: '#080d1a' }} />
       </GameCanvasPortal>
     </div>
