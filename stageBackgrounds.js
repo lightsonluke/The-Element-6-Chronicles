@@ -4,9 +4,14 @@
 // No text, no character/person silhouettes anywhere in the scenery.
 
 // Supplied Split City backdrop, served from `public/` in both Vite dev and production.
-const SPLIT_CITY_ART_PATH = '/art/stages/split-city/city-backdrop.png';
+const SPLIT_CITY_ART_PATH = `${import.meta.env.BASE_URL}art/stages/split-city/city-backdrop.png`;
 const splitCityArt = typeof Image === 'undefined' ? null : new Image();
 if (splitCityArt) splitCityArt.src = SPLIT_CITY_ART_PATH;
+
+
+const SILVER_MANSION_BACKDROP_PATH = `${import.meta.env.BASE_URL}art/stages/silver-mansion/silver-mansion-backdrop.png`;
+const silverMansionBackdrop = typeof Image === 'undefined' ? null : new Image();
+if (silverMansionBackdrop) silverMansionBackdrop.src = SILVER_MANSION_BACKDROP_PATH;
 
 function drawSplitCityArtwork(ctx, w, h) {
   if (!splitCityArt?.complete || !splitCityArt.naturalWidth) return false;
@@ -889,6 +894,10 @@ function drawDepthVignette(ctx, w, h, pal) {
 // ── MAIN ──
 export function drawStageBackground(ctx, w, h, frame, mapId, mapData, eventColor) {
   if (mapId === 'splitcity' && drawSplitCityArtwork(ctx, w, h)) return;
+  if (mapId === 'silvermansion' && silverMansionBackdrop?.complete && silverMansionBackdrop.naturalWidth) {
+    ctx.drawImage(silverMansionBackdrop, 0, 0, w, h);
+    return;
+  }
   const isEventStage = mapId && mapId.startsWith && mapId.startsWith('event_stage_');
   let pal;
   if (isEventStage) {

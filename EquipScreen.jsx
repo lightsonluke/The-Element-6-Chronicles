@@ -113,6 +113,7 @@ export default function EquipScreen({ onBack, progress, onEquipSkin, onEquipAcce
           <p className="text-[10px] font-heading text-primary mt-1">LEVEL {characterLevel}</p>
           <p className="text-[9px] text-muted-foreground">ELEMENT: {(ELEMENTS.find(e => e.id === equippedElement)?.name || 'Basic').toUpperCase()}</p>
           {equippedSkins[selectedChar] && <p className="text-[9px] font-heading text-accent mt-1">Skin: {getSkin(equippedSkins[selectedChar])?.name}</p>}
+          {equippedCrossover && <p className="text-[9px] font-heading text-accent mt-0.5">Crossover: {equippedCrossover.name}</p>}
           {equippedKillFX !== 'none' && <p className="text-[9px] font-heading text-accent">Kill FX: {getKillFX(equippedKillFX)?.name}</p>}
           {equippedTrailId && <p className="text-[9px] font-heading text-accent">Movement Trail: {getMovementTrail(equippedTrailId)?.displayName || getMovementTrail(equippedTrailId)?.name}</p>}
           <p className="text-[9px] font-heading text-muted-foreground mt-1">EQUIPPED ACCESSORIES ({getEquippedAccessoryIds(equippedAccessories, selectedChar).length}/4)</p>
@@ -333,21 +334,23 @@ function MovementTrailPreview({ trail }) {
   </div>;
 }
 
-function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [], shikigamiId }) {
+function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [], crossoverColors, crossoverParts = [], shikigamiId }) {
   const ref = useRef(null);
   useEffect(() => {
     const c = ref.current; if (!c || !char) return;
     const ctx = c.getContext('2d'); let f = 0; let r = true;
-    const renderColor = skinColor || char.color;
+    const renderColor = crossoverColors ? crossoverColors.primary : (skinColor || char.color);
     const loop = () => {
       if (!r) return; f++;
       ctx.clearRect(0, 0, 120, 140);
       ctx.fillStyle = '#0a0820'; ctx.fillRect(0, 0, 120, 140);
       // Behind layer
+      crossoverParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       skinParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       accessories.filter(a => isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, 60, 110, a.type, resolveAccColor(a, char), f, 1, char.id));
       drawStickman(ctx, 60, 110, renderColor, 1, f, 1, char.isSpirit, 'idle', char);
       // Front layer
+      crossoverParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       skinParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, 60, 110, p.type, p.color, f, 1, char.id));
       accessories.filter(a => !isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, 60, 110, a.type, resolveAccColor(a, char), f, 1, char.id));
       const _sk = shikigamiId ? getShikigami(shikigamiId) : null;
@@ -356,7 +359,7 @@ function EquipPreviewCanvas({ char, skinColor, skinParts = [], accessories = [],
     };
     loop();
     return () => { r = false; };
-  }, [char, skinColor, skinParts, accessories, shikigamiId]);
+  }, [char, skinColor, skinParts, accessories, crossoverColors, crossoverParts, shikigamiId]);
   return <canvas ref={ref} width={120} height={140} className="rounded-lg" />;
 }
 

@@ -1,5 +1,5 @@
-// Crossovers have been retired from The Chronicles.
-// Keep the API surface so legacy saved progress/imports remain safe.
+// Crossover content has been retired. These exports remain as compatibility shims
+// for existing game modules and legacy saved data; they intentionally return no content.
 export const CROSSOVERS = Object.freeze([]);
 export function getCrossover() { return null; }
 export function crossoversForChar() { return []; }

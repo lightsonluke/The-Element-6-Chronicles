@@ -4,7 +4,6 @@ import React, { useState, useEffect, useMemo } from 'react';
 
 import { ALL_CHARS, ALL_CHARS_MAP } from './allCharacters.js';
 import { getCharLevelData, getUnlockedElements, applyElement, ELEMENTS } from './elements.js';
-import { CROSSOVERS, crossoversForChar } from './crossovers.js';
 import { SHIKIGAMI } from './shikigami.js';
 import { ACCESSORIES, isAccessoryCompatible, getEquippedAccessoryIds } from './cosmetics.js';
 import { sfx } from './sfx.js';
@@ -32,7 +31,7 @@ function inferMatchMode(label = '', title = '') {
 }
 
 // Compact initial-circle tile
-function Tile({ char, selected, isP1, isP2, locked, favorite, equippedCX, masteryRank, onClick, onHover, onLeave, onContextMenu }) {
+function Tile({ char, selected, isP1, isP2, locked, favorite, masteryRank, onClick, onHover, onLeave, onContextMenu }) {
   const border = selected ? (isP1 ? '#FFD700' : '#9944CC') : '';
   const initial = (char.name || '?')[0] || '?';
   const circleStyle = char.splitColor
@@ -54,7 +53,6 @@ function Tile({ char, selected, isP1, isP2, locked, favorite, equippedCX, master
       title={locked ? `${char.name} (locked)` : `${char.name} (right-click to favorite)`}
     >
       {favorite && !locked && <span className="absolute top-0 left-0.5 text-[7px] text-accent leading-none" style={{ filter: 'drop-shadow(0 0 3px #FFD700)' }}><GameIcon icon="star" size={14} /></span>}
-      {equippedCX && !locked && <span className="absolute top-0 right-0.5 text-[6px] leading-none"><GameIcon icon="shuffle" size={14} /></span>}
       {locked && <span className="absolute top-0 right-0.5 text-[6px] leading-none opacity-60"><GameIcon icon="lock" size={14} /></span>}
       {masteryRank && masteryRank.id > 0 && !locked && (
         <span className="absolute bottom-0.5 right-0 text-[8px] leading-none" style={{ filter: `drop-shadow(0 0 2px ${masteryRank.color})` }} title={`${masteryRank.name} Mastery`}>
@@ -148,51 +146,6 @@ function StatPopup({ char, locked, charMastery }) {
           </div>
         );
       })()}
-    </div>
-  );
-}
-
-// Crossover section
-function CrossoverSection({ ownedCrossovers, equippedCrossovers, onEquipCrossover, selectedCharId }) {
-  const [tab, setTab] = useState('all');
-  const [expanded, setExpanded] = useState(false);
-
-  // Group crossovers by character
-  const allCX = useMemo(() => CROSSOVERS, []);
-  const owned = allCX.filter(cx => (ownedCrossovers || []).includes(cx.id));
-  if (owned.length === 0) return null;
-
-  // "all" shows all owned crossovers; per-char shows crossovers for the selected character
-  const shown = tab === 'all' ? owned : crossoversForChar(selectedCharId).filter(cx => (ownedCrossovers || []).includes(cx.id));
-
-  return (
-    <div className="bg-card/50 border border-border rounded-lg p-1.5">
-      <div className="flex items-center gap-2 mb-1">
-        <button onClick={() => setExpanded(e => !e)} className="text-[9px] font-heading text-accent"><GameIcon icon="shuffle" size={14} /> CROSSOVERS {expanded ? <GameIcon icon="info" size={14} /> : <GameIcon icon="play" size={14} />}</button>
-        <div className="flex gap-1">
-          <button onClick={() => setTab('all')} className={`px-1.5 py-0.5 rounded text-[8px] font-heading ${tab === 'all' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>ALL</button>
-          <button onClick={() => setTab('char')} className={`px-1.5 py-0.5 rounded text-[8px] font-heading ${tab === 'char' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>THIS CHAR</button>
-        </div>
-        {expanded && <span className="text-[7px] text-muted-foreground ml-auto">{shown.length} owned</span>}
-      </div>
-      {expanded && (
-        <div className="flex gap-1 flex-wrap max-h-20 overflow-y-auto">
-          {shown.length === 0 && tab === 'char' && <span className="text-[7px] text-muted-foreground">No crossovers for this character.</span>}
-          {shown.map(cx => {
-            const equipped = equippedCrossovers?.[cx.charId] === cx.id;
-            const cxChar = ALL_CHARS.find(c => c.id === cx.charId);
-            return (
-              <button key={cx.id} onClick={() => onEquipCrossover?.(cx.charId, equipped ? null : cx.id)}
-                className={`flex items-center gap-1 rounded px-1 py-0.5 border ${equipped ? 'border-accent bg-accent/20' : 'border-border'}`}
-                title={`${cx.name} (${cxChar?.name})`}>
-                <div className="w-3 h-3 rounded-full" style={{ backgroundColor: cx.colorMap.primary }} />
-                <span className="text-[7px] font-heading text-foreground">{cx.name}</span>
-                {equipped && <span className="text-[7px] text-accent"><GameIcon icon="check" size={14} /></span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
@@ -563,7 +516,6 @@ export default function UniversalCharacterSelect({
             {filtered.map(c => {
               const selected = selectedIds.includes(c.id);
               const locked = !allowLocked && !unlockedSet.has(c.id) && !c.isCustom;
-              const hasCX = crossoversForChar(c.id).length > 0 && (ownedCrossovers || []).some(id => crossoversForChar(c.id).find(cx => cx.id === id));
               return (
                 <Tile key={c.id} char={c}
                   selected={selected}
@@ -571,7 +523,6 @@ export default function UniversalCharacterSelect({
                   isP2={selectedIds[1] === c.id}
                   locked={locked}
                   favorite={favoriteIds.includes(c.id) || c.id === favoriteId}
-                  equippedCX={equippedCrossovers?.[c.id]}
                   masteryRank={getMasteryRankForChar(charMastery, c.id)}
                   onClick={() => handleSelect(c.id)}
                   onHover={() => setHoveredId(c.id)}

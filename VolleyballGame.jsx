@@ -10,9 +10,67 @@ import { mergeBotCosmetics } from './botCosmetics.js';
 import PauseMenu from './PauseMenu.jsx';
 import { MatchPausePortal, MatchPauseButtonPortal } from './PauseLayerPortal.jsx';
 import { getKeybinds, getSoloKeybinds } from './keybinds.js';
+import { drawOffscreenIndicator } from './renderer.js';
 
 import VolleyballCanvasPortal from './VolleyballCanvasPortal.jsx';
 const charFor = (id, element) => { const c = ALL_CHARS.find(c => c.id === id); if (!c) return null; if (element && element !== 'basic') return { ...c, stats: applyElement(c.stats || {}, element) }; return c; };
+
+
+function drawSportActionPose(ctx, x, y, facing, action, progress, color = '#FFFFFF') {
+  if (!action || progress <= 0) return;
+  const d = facing < 0 ? -1 : 1;
+  const t = Math.max(0, Math.min(1, progress));
+  const ease = t * t * (3 - 2 * t);
+  ctx.save();
+  ctx.translate(x, y - 44);
+  ctx.scale(d, 1);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = color;
+  const limb = (pts, width = 5) => {
+    ctx.lineWidth = width; ctx.beginPath();
+    pts.forEach((pt, i) => i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+    ctx.stroke();
+  };
+  if (action === 'kick') {
+    // Planting leg stays vertical; kicking leg chambers, extends, then follows through.
+    const swing = Math.sin(ease * Math.PI * 0.92);
+    limb([[-5, 8], [-8, 28], [-10, 48]], 5);
+    limb([[4, 8], [8 + 17 * swing, 24 - 15 * swing], [24 + 35 * swing, 30 - 20 * swing]], 6);
+    limb([[-5, -17], [-15, -3], [-19, 7]], 4);
+    limb([[4, -17], [14, -7], [20, -1]], 4);
+  } else if (action === 'bump') {
+    // Low, joined forearms form a flat platform in front of the body.
+    limb([[-6, -17], [-15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
+    limb([[5, -17], [15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  } else if (action === 'set') {
+    // Both hands rise above the forehead with fingers open in a setting triangle.
+    limb([[-6, -17], [-14, -30], [-9, -42]], 4);
+    limb([[5, -17], [13, -30], [8, -42]], 4);
+    limb([[-9, -42], [-5, -47], [0, -42], [5, -47], [8, -42]], 3);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  } else if (action === 'spike') {
+    // Hitting arm loads behind the head and whips down across the front.
+    const swing = Math.sin(ease * Math.PI);
+    limb([[-6, -17], [-15, -6], [-19, 6]], 4);
+    limb([[5, -17], [13, -32 - 9 * swing], [21, -39 + 47 * ease]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28 - 10 * swing], [10, 48 - 8 * swing]], 5);
+  } else if (action === 'throw') {
+    // Shoulder rotation and full arm extension give the throw a clear release.
+    const wind = Math.sin(ease * Math.PI);
+    limb([[-6, -17], [-14, -5], [-18, 7]], 4);
+    limb([[5, -17], [13, -30 + 24 * ease], [20 + 10 * wind, -21 + 15 * ease]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  }
+  ctx.restore();
+}
+
 
 const W = 1100, H = 660;
 const CANVAS_W = 1200, CANVAS_H = 675;
@@ -39,7 +97,7 @@ function newPlayer(x) { return { x, base: x, y: FLOOR, vx: 0, vy: 0, jump: 0, on
 function newPlayerStats() { return { spikes: 0, sets: 0, bumps: 0, digs: 0, receives: 0, points: 0, assists: 0 }; }
 function addStat(s, side, slot, field, n = 1) { const k = `${side}-${slot}`; if (s.playerStats[k]) s.playerStats[k][field] += n; }
 
-export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Chars, p2IsCPU = true, difficulty = 'regular', onResult, onQuit, p1Jersey = true, p2Jersey = true, musicVolume = 50, sfxVolume = 70, p1Elements = [], p2Elements = [], equippedSkins = {}, equippedAccessories = {}, settings = {}, lanConnection = null, lanRole = null, localScheme = null, remoteState = null, onStateExport = null, isOnlineHost = false }) {
+export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Chars, p2IsCPU = true, difficulty = 'regular', onResult, onQuit, p1Jersey = true, p2Jersey = true, musicVolume = 50, sfxVolume = 70, p1Elements = [], p2Elements = [], equippedSkins = {}, equippedAccessories = {}, settings = {}, lanConnection = null, lanRole = null, localScheme = null, remoteState = null, onStateExport = null, isOnlineHost = false, online2v2 = false, localPlayerSlot = 0 }) {
   // SportsShell normally supplies complete arrays. Normalize them here as a hard
   // safety boundary so an incomplete tournament/online payload can never crash
   // the match during first render.
@@ -48,6 +106,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
   const safeP1Elements = Array.isArray(p1Elements) ? p1Elements : [];
   const safeP2Elements = Array.isArray(p2Elements) ? p2Elements : [];
   const is1v1 = p1Chars.length === 1;
+  const onlineDoubles = Boolean(online2v2 && lanConnection && p1Chars.length === 2 && p2Chars.length === 2);
+  const ownOnlineSlot = Number.isInteger(Number(localPlayerSlot)) && Number(localPlayerSlot) >= 0 && Number(localPlayerSlot) < 4 ? Number(localPlayerSlot) : 0;
   const canvasRef = useRef(null);
   const [countdown, setCountdown] = useState(3);
   const [started, setStarted] = useState(false);
@@ -56,6 +116,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
   const keysRef = useRef({});
   const gpRef = useRef({ 0: {}, 1: {} }); // gamepad state per slot
   const gpPrevRef = useRef({ 0: {}, 1: {} }); // previous gamepad state for edge detection
+  const onlineDoublesInputs = useRef({ 0: {}, 1: {}, 2: {}, 3: {} });
+  const onlineDoublesPadPrev = useRef({});
   const st = useRef(null);
   const remoteKeysProc = useRef(false);
   const remoteStateRef = useRef(null);
@@ -112,11 +174,13 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
   // Input + actions
   useEffect(() => {
     if (!started) return;
-    const tryHit = (side, type) => {
+    const tryHit = (side, type, requestedSlot = null) => {
       const s = st.current;
+      const teamSlot = Number.isInteger(requestedSlot) ? requestedSlot : null;
       // Serve: two-step — first press tosses up, second press hits over
       if (type === 'serve') {
         if (s.phase !== 'serve' || s.serverSide !== side) return;
+        if (teamSlot != null && teamSlot !== (side === 1 ? s.serverSlot1 : s.serverSlot2)) return;
         if (!s.serveTossed) {
           s.serveTossed = true;
           s.ball.alive = true;
@@ -126,7 +190,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
           s.tossTimer = 90;
           sfx.hit();
         } else {
-          const slot = side === 1 ? s.serverSlot1 : s.serverSlot2;
+          const slot = teamSlot ?? (side === 1 ? s.serverSlot1 : s.serverSlot2);
           const team = side === 1 ? s.t1 : s.t2;
           const p = team[slot];
           const dx = Math.abs(s.ball.x - p.x), dy = Math.abs(s.ball.y - (p.y - 40));
@@ -157,14 +221,16 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
       if (s.servingTeamLocked === side) return;
       // Only a bump can return a serve — any other input is ignored
       if (s.serveFirstCross && !s.serveReturned && type !== 'bump') return;
-      const p = team[s[ak]];
+      const actorSlot = teamSlot ?? s[ak];
+      const p = team[actorSlot];
+      if (!p) return;
       const b = s.ball;
       if (!b.alive) return;
 
       // Foul: non-server teammate touches before ball crosses net for first time
       if (!s.serveFirstCross && s.serverSide === side) {
         const serverSlot = side === 1 ? s.serverSlot1 : s.serverSlot2;
-        if (s[ak] !== serverSlot) {
+        if (actorSlot !== serverSlot) {
           score(s, side === 1 ? 2 : 1, is1v1, p1Chars, p2Chars, 'Illegal touch before serve crossed');
           return;
         }
@@ -174,29 +240,29 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
       const onMySide = side === 1 ? b.x < NET_X : b.x > NET_X;
       if (!onMySide) return;
       if (Math.hypot(b.x - p.x, b.y - (p.y - 40)) > HIT_R) return;
-      const touchKey = `${side}-${s[ak]}`;
+      const touchKey = `${side}-${actorSlot}`;
       const isSame = touchKey === b.lastTouchKey;
       if (isSame && b.consecTouches >= 2) return;
 
       // Can't block a spike with another spike
       if (type === 'spike' && b.spike && b.last !== side) return;
 
-      const charId = side === 1 ? p1Chars[s[ak]] : p2Chars[s[ak]];
-      const c = charFor(charId, (side === 1 ? safeP1Elements : safeP2Elements)?.[s[ak]]);
+      const charId = side === 1 ? p1Chars[actorSlot] : p2Chars[actorSlot];
+      const c = charFor(charId, (side === 1 ? safeP1Elements : safeP2Elements)?.[actorSlot]);
       const dir = side === 1 ? 1 : -1;
-      recordHit(s, side, s[ak], type, b);
+      recordHit(s, side, actorSlot, type, b);
       if (type === 'bump') {
         const ctrl = c?.stats?.control || 5;
         b.vx = dir * (7 + ctrl * 0.15); b.vy = -15;
         b.last = side; b.spike = false; b.setter = side; b.isSet = false;
         p.actionState = 'bump'; p.actionTimer = 15;
-        sfx.hit();
+        sfx.volleyballBump();
       } else if (type === 'set') {
         // Sets go way high but won't hit the roof
         b.vx = dir * 1.5; b.vy = -18;
         b.last = side; b.setter = side; b.spike = false; b.isSet = true;
         p.actionState = 'set'; p.actionTimer = 15;
-        sfx.power();
+        sfx.volleyballSet();
       } else if (type === 'spike') {
         if (p.jump <= 0) return;
         const power = c?.stats?.power || 5;
@@ -204,28 +270,31 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
         b.last = side; b.spike = true; b.setter = null; b.isSet = false;
         p.actionState = 'spike'; p.actionTimer = 15;
         (b.last === 1 ? s.p1Spikes++ : s.p2Spikes++); s.shake = 14;
-        sfx.superActivate();
+        sfx.volleyballSpike();
       }
       b.lastTouchKey = touchKey;
       b.consecTouches = isSame ? b.consecTouches + 1 : 1;
       registerTeamHit(s, side);
     };
 
-    const tryDive = (side) => {
+    const tryDive = (side, requestedSlot = null, directionOverride = null) => {
       const s = st.current;
       if (s.phase !== 'rally' && s.phase !== 'serve') return;
       if (s.servingTeamLocked === side) return;
       const ak = side === 1 ? 'active1' : 'active2';
       const teamKey = side === 1 ? 't1' : 't2';
-      const p = s[teamKey][s[ak]];
+      const actorSlot = Number.isInteger(requestedSlot) ? requestedSlot : s[ak];
+      const p = s[teamKey][actorSlot];
       if (!p || p.diveCD > 0 || p.diving || !p.onGround) return;
       const binds = side === 1 ? (p2IsCPU && soloKb ? soloKb : kb.p1) : kb.p2;
       const leftKey = String(binds.left).toLowerCase();
       const rightKey = String(binds.right).toLowerCase();
       const gp = gpRef.current[side === 1 ? 0 : 1] || {};
-      let dir = 0;
-      if (keysRef.current[leftKey] || gp.left) dir = -1;
-      else if (keysRef.current[rightKey] || gp.right) dir = 1;
+      let dir = Number.isFinite(directionOverride) ? directionOverride : 0;
+      if (directionOverride == null) {
+        if (keysRef.current[leftKey] || gp.left) dir = -1;
+        else if (keysRef.current[rightKey] || gp.right) dir = 1;
+      }
       if (dir === 0) return;
       p.diving = true; p.diveDir = dir; p.diveTimer = 22; p.diveCD = 600;
       p.actionState = 'bump'; p.actionTimer = 22;
@@ -238,6 +307,35 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     const kb = getKeybinds(settings);
     const soloKb = getSoloKeybinds(settings);
     const bindFor = side => (side === 1 && p2IsCPU && soloKb ? soloKb : kb[side === 1 ? 'p1' : 'p2']);
+    const applyOnlineDoublesAction = (slot, action, down, replicate = false) => {
+      if (!onlineDoubles || !Number.isInteger(slot) || slot < 0 || slot > 3) return;
+      const side = slot % 2 === 0 ? 1 : 2;
+      const teamSlot = Math.floor(slot / 2);
+      const state = onlineDoublesInputs.current[slot] || (onlineDoublesInputs.current[slot] = {});
+      const wasDown = Boolean(state[action]);
+      state[action] = Boolean(down);
+      if (replicate && lanConnection) lanConnection.sendMessage({ type: 'volleyball-control', action, down: Boolean(down), playerSlot: slot });
+      if (!down || wasDown) return;
+      const s = st.current;
+      if (action === 'switch') { s[side === 1 ? 'active1' : 'active2'] = teamSlot; return; }
+      if (action === 'sig') {
+        if (s.phase === 'serve' && s.serverSide === side && (side === 1 ? s.serverSlot1 : s.serverSlot2) === teamSlot) tryHit(side, 'serve', teamSlot);
+        else tryHit(side, 'bump', teamSlot);
+      } else if (action === 'power') {
+        const player = s[side === 1 ? 't1' : 't2'][teamSlot];
+        tryHit(side, player?.jump > 0 ? 'spike' : 'set', teamSlot);
+      } else if (action === 'heavy') {
+        const direction = state.left ? -1 : state.right ? 1 : 0;
+        tryDive(side, teamSlot, direction);
+      }
+    };
+    const onlineDoublesActionForKey = (slot, key) => {
+      const side = slot % 2 === 0 ? 1 : 2;
+      const binds = kb[side === 1 ? 'p1' : 'p2'];
+      const normalized = String(key).toLowerCase();
+      const actions = { left:'left', right:'right', up:'jump', down:'down', sig:'sig', power:'power', superMove:'switch', heavy:'heavy' };
+      return Object.entries(actions).find(([bindAction]) => String(binds?.[bindAction] || '').toLowerCase() === normalized)?.[1] || null;
+    };
     const resolveKey = (key) => {
       if (!lanConnection || remoteKeysProc.current) return key;
       const scheme = localScheme || (lanRole === 'host' ? 'p1' : 'p2');
@@ -252,13 +350,18 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
       return key;
     };
     const kd = e => {
-      const rk = resolveKey(e.key);
-      const k = rk.toLowerCase(); keysRef.current[k] = true;
-      if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: true });
+      if (onlineDoubles && e.key !== 'Escape' && !['F5','F12'].includes(e.key)) {
+        const action = onlineDoublesActionForKey(ownOnlineSlot, e.key);
+        if (action) { applyOnlineDoublesAction(ownOnlineSlot, action, true, true); e.preventDefault(); }
+        return;
+      }
       if (e.key === 'Escape') {
         if (started) { e.preventDefault(); pausedRef.current = !pausedRef.current; setPaused(pausedRef.current); }
         return;
       }
+      const rk = resolveKey(e.key);
+      const k = rk.toLowerCase(); keysRef.current[k] = true;
+      if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: true });
       if (['F5','F12'].includes(e.key)) return;
       const b1 = bindFor(1);
       const b2 = kb.p2;
@@ -279,13 +382,23 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
       if (!p2IsCPU && !is1v1 && sideForKey(2, k2)) { e.preventDefault(); return; }
       e.preventDefault();
     };
-    const ku = e => { const rk = resolveKey(e.key); keysRef.current[rk.toLowerCase()] = false; if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: false }); };
-    let lanUnsubscribe = null;
+    const ku = e => {
+      if (onlineDoubles) {
+        const action = onlineDoublesActionForKey(ownOnlineSlot, e.key);
+        if (action) applyOnlineDoublesAction(ownOnlineSlot, action, false, true);
+        return;
+      }
+      const rk = resolveKey(e.key); keysRef.current[rk.toLowerCase()] = false; if (lanConnection && !remoteKeysProc.current) lanConnection.sendMessage({ type: 'key', key: rk, down: false });
+    };
     if (lanConnection) {
-      lanUnsubscribe = lanConnection.onMessage((msg) => {
+      lanConnection.onMessage((msg) => {
         if (!msg) return;
         if (msg.type === 'state' && msg.state && lanRole !== 'host') {
           remoteStateRef.current = msg.state;
+          return;
+        }
+        if (onlineDoubles && msg.type === 'volleyball-control') {
+          applyOnlineDoublesAction(Number(msg.playerSlot), msg.action, Boolean(msg.down), false);
           return;
         }
         if (msg.type !== 'key') return;
@@ -301,9 +414,18 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     let gpRaf;
     const pollGamepad = () => {
       if (gpEnabled) {
-        for (const slot of [0, 1]) {
+        for (const slot of (onlineDoubles ? [0] : [0, 1])) {
           const gp = readGamepadInput(slot);
           gpRef.current[slot] = gp || {};
+          if (onlineDoubles && slot === 0) {
+            const actions = { left:'left', right:'right', up:'jump', down:'down', sig:'sig', power:'power', superMove:'switch', heavy:'heavy' };
+            const previous = onlineDoublesPadPrev.current;
+            for (const [button, action] of Object.entries(actions)) {
+              if (Boolean(gp?.[button]) !== Boolean(previous[button])) applyOnlineDoublesAction(ownOnlineSlot, action, Boolean(gp?.[button]), true);
+            }
+            onlineDoublesPadPrev.current = Object.fromEntries(Object.keys(actions).map(button => [button, Boolean(gp?.[button])]));
+            continue;
+          }
           if (gp) {
             const prev = gpPrevRef.current[slot] || {};
             // P1 = slot 0, P2 = slot 1 (or alt controls when vs CPU)
@@ -329,8 +451,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     };
     if (gpEnabled) gpRaf = requestAnimationFrame(pollGamepad);
 
-    return () => { lanUnsubscribe?.(); window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (gpRaf) cancelAnimationFrame(gpRaf); };
-  }, [started, p2IsCPU, p1Chars, p2Chars, onQuit, is1v1, settings, lanConnection, lanRole, localScheme]);
+    return () => { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); if (gpRaf) cancelAnimationFrame(gpRaf); };
+  }, [started, p2IsCPU, p1Chars, p2Chars, onQuit, is1v1, settings, lanConnection, lanRole, localScheme, onlineDoubles, ownOnlineSlot]);
 
   // Game loop
   useEffect(() => {
@@ -403,8 +525,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
         s.ball.vx *= 0.997;
         s.ball.spin += s.ball.vx * 0.03;
         const sp = Math.hypot(s.ball.vx, s.ball.vy);
-        if (sp > 4) { s.ball.trail.push({ x: s.ball.x, y: s.ball.y }); if (s.ball.trail.length > 8) s.ball.trail.shift(); }
-        else if (s.ball.trail.length) s.ball.trail.shift();
+        s.ball.trail = [];
         if (s.ball.y < CEILING) { s.ball.y = CEILING; s.ball.vy = Math.abs(s.ball.vy) * 0.4; }
         // Ball bounces off back walls (dotted lines) — stays in play
         if (s.ball.x <= COURT_LEFT) { s.ball.x = COURT_LEFT; s.ball.vx = Math.abs(s.ball.vx) * 0.55; sfx.hit(); }
@@ -484,6 +605,21 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
 
       // Movement
       const canMove = (s.phase === 'rally' || s.phase === 'serve');
+      if (onlineDoubles) {
+        for (let slot = 0; slot < 4; slot++) {
+          const side = slot % 2 === 0 ? 1 : 2;
+          const teamSlot = Math.floor(slot / 2);
+          const team = side === 1 ? s.t1 : s.t2;
+          const player = team[teamSlot];
+          if (!player) continue;
+          const input = onlineDoublesInputs.current[slot] || {};
+          const frozen = s.phase === 'serve' && s.serverSide === side && !s.serveTossed && (side === 1 ? s.serverSlot1 : s.serverSlot2) === teamSlot;
+          if (player.diving) updateDive(s, player, side, side === 1 ? p1Chars : p2Chars, false);
+          else if (frozen) moveFrozen(player, input.jump);
+          else if (canMove) movePlayer(player, input.left, input.right, input.jump, 4.5, side === 1);
+          else idlePlayer(player);
+        }
+      } else {
       const p1Main = s.t1[s.active1];
       const gp1 = gpRef.current[0] || {};
       const gp2 = gpRef.current[1] || {}; // P2/CPU gamepad is never used for P1 movement.
@@ -523,6 +659,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
           teammateBot(s, 2, s.active2, p2Chars);
         }
       }
+      }
 
       [s.t1[0], s.t1[1], s.t2[0], s.t2[1]].forEach(p => {
         if (!p) return;
@@ -552,7 +689,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     };
     raf = requestAnimationFrame(safeLoop);
     return () => cancelAnimationFrame(raf);
-  }, [started, p1Chars, p2Chars, p2IsCPU, difficulty, p1Jersey, p2Jersey, onResult, is1v1, equippedSkins, equippedAccessories]);
+  }, [started, p1Chars, p2Chars, p2IsCPU, difficulty, p1Jersey, p2Jersey, onResult, is1v1, equippedSkins, equippedAccessories, onlineDoubles]);
 
   function movePlayer(p, left, right, up, sp, leftSide) {
     if (left) p.vx = Math.max(p.vx - sp * 0.5, -sp);
@@ -751,8 +888,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
 
     // DIVE CHECK: if ball is too far to reach by running, dive for it
     if (p.onGround && !p.diving && p.diveCD <= 0 && b.vy > 0 && !mateReceiving) {
-      const tToFloor = (FLOOR - b.y) / Math.max(0.1, b.vy);
-      const landingX = b.x + b.vx * tToFloor * 0.85;
+      const tToFloor = Math.max(0, Math.min(90, (-b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * GRAV * (FLOOR - b.y)))) / Math.max(0.05, GRAV)));
+      const landingX = b.x + b.vx * tToFloor * 0.82;
       const distToLanding = landingX - p.x;
       const canReach = Math.abs(distToLanding) < 4 * tToFloor * 0.8;
       if (!canReach && Math.abs(distToLanding) < 170 && tToFloor < 28 && tToFloor > 3) {
@@ -819,6 +956,18 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     }
   }
 
+  // Solve the ball's vertical ballistic path to estimate its next floor contact.
+  // Using current vertical velocity alone badly underestimates flight time while
+  // the ball is still rising and causes CPU handlers to run to stale X positions.
+  function predictBallLandingX(ball) {
+    if (!ball) return NET_X;
+    const g = Math.max(0.05, GRAV);
+    const dy = FLOOR - ball.y;
+    const discriminant = Math.max(0, ball.vy * ball.vy + 2 * g * dy);
+    const t = Math.max(0, Math.min(90, (-ball.vy + Math.sqrt(discriminant)) / g));
+    return ball.x + ball.vx * t * 0.82;
+  }
+
   // Maintain court spacing — bot mirrors teammate position to maximize coverage
   function maintainSpacing(p, teammate, lo, hi) {
     const courtMid = (lo + hi) / 2;
@@ -876,7 +1025,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
       // Dive for far balls
       tryCpuDive(s, p, 0, lo, hi, mult);
 
-      const target = Math.max(lo, Math.min(hi, b.x));
+      const target = Math.max(lo, Math.min(hi, predictBallLandingX(b)));
       if (p.x < target - 6) p.vx = Math.min(p.vx + 0.5 * mult, 4 * mult);
       else if (p.x > target + 6) p.vx = Math.max(p.vx - 0.5 * mult, -4 * mult);
       else p.vx *= 0.7;
@@ -931,8 +1080,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
 
     // ── 2v2: handler chases the ball, supporter maintains spacing ──
     const ballSet = false;
-    let predictX = b.x;
-    if (b.vy > 0) { const t = (FLOOR - b.y) / Math.max(0.1, b.vy); predictX = b.x + b.vx * t * 0.8; }
+    const predictX = predictBallLandingX(b);
     const refX = ballSet ? b.x : predictX;
     const handler = Math.abs(team[0].x - refX) <= Math.abs(team[1].x - refX) ? 0 : 1;
     s.active2 = handler; // visual indicator
@@ -1003,8 +1151,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
 
     // DIVE CHECK: ball too far to reach by running → dive for it (last resort)
     if (p.onGround && !p.diving && p.diveCD <= 0 && b.vy > 0 && !mateReceiving) {
-      const tToFloor = (FLOOR - b.y) / Math.max(0.1, b.vy);
-      const landingX = b.x + b.vx * tToFloor * 0.85;
+      const tToFloor = Math.max(0, Math.min(90, (-b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * GRAV * (FLOOR - b.y)))) / Math.max(0.05, GRAV)));
+      const landingX = b.x + b.vx * tToFloor * 0.82;
       const distToLanding = landingX - p.x;
       const canReach = Math.abs(distToLanding) < 4.5 * mult * tToFloor * 1.0;
       if (!canReach && Math.abs(distToLanding) < 170 && tToFloor < 28 && tToFloor > 3) {
@@ -1021,11 +1169,7 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     if (mateDist < myDist - 30) { maintainSpacing(p, teammate, lo, hi); return; }
 
     // Move to predicted landing spot
-    let predictX = b.x;
-    if (b.vy > 0) {
-      const tToFloor = (FLOOR - b.y) / Math.max(0.1, b.vy);
-      predictX = b.x + b.vx * tToFloor * 0.8;
-    }
+    const predictX = predictBallLandingX(b);
     const clampedTarget = Math.max(NET_X + 25, Math.min(COURT_RIGHT - 15, predictX));
     if (Math.abs(p.x - clampedTarget) > 8) {
       if (p.x < clampedTarget) p.vx = Math.min(p.vx + 0.5 * mult, 4 * mult);
@@ -1076,8 +1220,8 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
     const b = s.ball;
     if (p.diving || p.diveCD > 0 || !p.onGround) return;
     if (!b.alive || b.vy <= 0) return;
-    const tToFloor = (FLOOR - b.y) / Math.max(0.1, b.vy);
-    const landingX = b.x + b.vx * tToFloor * 0.85;
+    const tToFloor = Math.max(0, Math.min(90, (-b.vy + Math.sqrt(Math.max(0, b.vy * b.vy + 2 * GRAV * (FLOOR - b.y)))) / Math.max(0.05, GRAV)));
+    const landingX = b.x + b.vx * tToFloor * 0.82;
     const distToLanding = landingX - p.x;
     const canReach = Math.abs(distToLanding) < 4.5 * mult * tToFloor * 1.0;
     if (!canReach && Math.abs(distToLanding) < 170 && tToFloor < 28 && tToFloor > 3) {
@@ -1198,13 +1342,14 @@ export default function VolleyballGame({ p1Chars: rawP1Chars, p2Chars: rawP2Char
   // pause or leave — only the mouse/trackpad (or keyboard Esc) can.
   useEffect(() => {
     window.__el6GameplayActive = true;
-    return () => { window.__el6GameplayActive = false; };
-  }, []);
+    window.__el6GameplayCaptureActive = started;
+    return () => { window.__el6GameplayActive = false; window.__el6GameplayCaptureActive = false; };
+  }, [started]);
 
   return (
     <div className="el6-match-viewport relative flex flex-col items-center w-full">
       <MatchPauseButtonPortal>
-        <button onClick={() => { pausedRef.current = !pausedRef.current; setPaused(pausedRef.current); }} className="el6-match-pause-button px-3 py-1.5 bg-black/60 text-white rounded font-heading text-xs border border-white/20">{paused ? 'RESUME' : 'PAUSE (ESC)'}</button>
+        <button onClick={() => { pausedRef.current = !pausedRef.current; setPaused(pausedRef.current); }} className="el6-match-pause-button el6-controller-pause-trigger px-3 py-1.5 bg-black/60 text-white rounded font-heading text-xs border border-white/20">{paused ? 'RESUME' : 'PAUSE (ESC)'}</button>
       </MatchPauseButtonPortal>
       {paused && <MatchPausePortal><PauseMenu onResume={() => { pausedRef.current = false; setPaused(false); }} onQuit={onQuit} /></MatchPausePortal>}
       <VolleyballCanvasPortal>
@@ -1315,6 +1460,13 @@ function draw(ctx, s, p1Chars, p2Chars, j1, j2, p2IsCPU, is1v1, equippedSkins, e
       ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = '12px Rajdhani';
       ctx.fillText(s.flashReason, W / 2, H / 2 + 30);
     }
+  }
+
+  [...(s.t1 || []).map((p, i) => ({ p, label: `P${i + 1}`, color: TEAM_COLOR_P1 })),
+    ...(s.t2 || []).map((p, i) => ({ p, label: `P${i + 1 + (s.t1?.length || 0)}`, color: TEAM_COLOR_P2 }))]
+    .forEach(({ p, label, color }) => drawOffscreenIndicator(ctx, { x: p?.x, y: (p?.y ?? 0) - 34, label, color }));
+  if (s.ball && (s.ball.alive || s.phase === 'serve')) {
+    drawOffscreenIndicator(ctx, { x: s.ball.x, y: s.ball.y, label: 'BALL', color: '#FFE28A' });
   }
 
   ctx.restore();
@@ -1451,12 +1603,18 @@ function drawTeamPlayer(ctx, s, team, active, ids, jersey, teamColor, side, equi
     else if (p.actionState === 'bump' || p.actionState === 'spike' || p.actionState === 'set') pose = 'attacking';
     else if (Math.abs(p.vx) > 0.3) pose = 'moving';
     drawSportChar(ctx, p.x, p.y, charObj, {
-      facing: p.diving ? (p.diveDir || (side === 1 ? 1 : -1)) : (side === 1 ? 1 : -1),
+      facing: side === 1 ? 1 : -1,
       frame: s.frame, scale: 1.05,
       jersey, sport: 'volleyball', teamColor,
       state: pose,
       equippedSkins, equippedAccessories,
     });
+    if (p.actionTimer > 0 && ['bump','set','spike'].includes(p.actionState)) {
+      const action = p.actionState;
+      const duration = action === 'bump' ? 22 : 15;
+      drawSportActionPose(ctx, p.x, p.y, side === 1 ? 1 : -1, action,
+        1 - p.actionTimer / duration, teamColor);
+    }
     if (p.actionState === 'set' && p.actionTimer > 0) {
       ctx.save(); ctx.globalAlpha = 0.5;
       ctx.fillStyle = '#FFD700'; ctx.shadowColor = '#FFD700'; ctx.shadowBlur = 8;
@@ -1483,7 +1641,7 @@ function drawTeamPlayer(ctx, s, team, active, ids, jersey, teamColor, side, equi
       ctx.shadowBlur = 0;
     }
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(p.x - 44, ny - 12, 88, 16);
-    if (isActive) { ctx.fillStyle = '#FFD700'; ctx.font = 'bold 10px Orbitron'; ctx.textAlign = 'center'; ctx.fillText('▶', p.x - 30, ny + 1); }
+    if (isActive) { ctx.fillStyle = '#FFD700'; ctx.font = 'bold 10px Orbitron'; ctx.textAlign = 'center'; ctx.fillText('', p.x - 30, ny + 1); }
     ctx.fillStyle = isActive ? '#FFD700' : charObj.color;
     ctx.font = 'bold 10px Orbitron'; ctx.textAlign = 'center';
     ctx.shadowColor = isActive ? '#FFD700' : charObj.color; ctx.shadowBlur = 5;

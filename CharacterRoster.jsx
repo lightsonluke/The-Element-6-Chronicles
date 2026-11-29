@@ -1,12 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { ALL_CHARS } from './allCharacters.js';
-import { crossoversForChar } from './crossovers.js';
 import { sfx } from './sfx.js';
 import { ERA_OPTIONS, ALIGNMENTS, getAlignment, getEraAccent, getPowerName, filterCharacters, sortByEra } from './charSelectHelpers.js';
 import GameIcon from "./GameIcon.jsx";
 
 // Compact initial-circle tile for the roster grid
-function InitialTile({ char, selected, locked, isP1, isP2, onClick, onHover, onLeave, favorite, hasCrossovers, onCrossoverClick }) {
+function InitialTile({ char, selected, locked, isP1, isP2, onClick, onHover, onLeave, favorite,  }) {
   const border = selected ? (isP1 ? '#FFD700' : isP2 ? '#9944CC' : '') : '';
   const initial = (char.name || '?')[0] || '?';
   const circleStyle = char.splitColor
@@ -22,11 +21,6 @@ function InitialTile({ char, selected, locked, isP1, isP2, onClick, onHover, onL
       className={`relative flex flex-col items-center rounded-lg border-2 transition hover:scale-105 ${locked ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
       style={{ borderColor: border || 'var(--border)', backgroundColor: selected ? (isP1 ? 'rgba(255,215,0,0.12)' : 'rgba(153,68,204,0.12)') : 'transparent' }}
     >
-      {hasCrossovers && !locked && (
-        <div className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-accent flex items-center justify-center z-10" onClick={(e) => { e.stopPropagation(); onCrossoverClick?.(); }}>
-          <span className="text-[6px] text-accent-foreground font-bold"><GameIcon icon="shuffle" size={14} /></span>
-        </div>
-      )}
       {favorite && !locked && (
         <span className="absolute top-0.5 left-0.5 text-[8px] text-accent z-10"><GameIcon icon="star" size={14} /></span>
       )}
@@ -95,8 +89,6 @@ export default function CharacterRoster({
   onSelect,
   onHoverChar,
   favoriteId,
-  ownedCrossovers = [],
-  onCrossoverClick,
   customChars = [],
   maxPlayers = 2,
 }) {
@@ -146,7 +138,6 @@ export default function CharacterRoster({
             const isP1 = selectedIds[0] === c.id;
             const isP2 = selectedIds[1] === c.id;
             const locked = lockedSet.has(c.id) && !c.isCustom;
-            const hasCX = crossoversForChar(c.id).length > 0;
             return (
               <InitialTile
                 key={c.id}
@@ -156,11 +147,9 @@ export default function CharacterRoster({
                 isP2={isP2}
                 locked={locked}
                 favorite={c.id === favoriteId}
-                hasCrossovers={hasCX}
                 onClick={() => !locked && onSelect(c.id)}
                 onHover={() => onHoverChar?.(c.id)}
                 onLeave={() => onHoverChar?.(null)}
-                onCrossoverClick={() => onCrossoverClick?.(c.id)}
               />
             );
           })}

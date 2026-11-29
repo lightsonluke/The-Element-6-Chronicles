@@ -4,8 +4,8 @@ import { HEROES } from './heroes.js';
 import { ALL_CHARS } from './allCharacters.js';
 import { VILLAINS } from './villains.js';
 import { GUARDIANS } from './guardians.js';
-import { createFighter, updateFighter, checkHit, applyHit, updateAI, CPU_DIFFICULTY } from './fighter.js';
-import { drawStickman, drawPlatforms, drawBackground, drawHitSparks, drawDoubleJumpParticles } from './renderer.js';
+import { createFighter, updateFighter } from './fighter.js';
+import { drawStickman, drawPlatforms, drawBackground, drawHitSparks, drawDoubleJumpParticles, drawOffscreenIndicator } from './renderer.js';
 import { drawSoccerKit, getAccessory, getEquippedAccessories, drawAccessory, isBehindAccessory, resolveAccColor } from './cosmetics.js';
 import { getCharRenderColor, getSkinParts } from './skins.js';
 import { getCrossoverColor } from './crossovers.js';
@@ -30,8 +30,64 @@ const mergeGp = (kb, gp) => gp ? {
 import { EMOTES, drawEmote } from './emotes.js';
 import { getEmoteForKey } from './emoteSlots.js';
 import PauseMenu from './PauseMenu.jsx';
-import { useClipRecorder } from './useClipRecorder.js';
 import GameIcon from "./GameIcon.jsx";
+
+
+function drawSportActionPose(ctx, x, y, facing, action, progress, color = '#FFFFFF') {
+  if (!action || progress <= 0) return;
+  const d = facing < 0 ? -1 : 1;
+  const t = Math.max(0, Math.min(1, progress));
+  const ease = t * t * (3 - 2 * t);
+  ctx.save();
+  ctx.translate(x, y - 44);
+  ctx.scale(d, 1);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = color;
+  const limb = (pts, width = 5) => {
+    ctx.lineWidth = width; ctx.beginPath();
+    pts.forEach((pt, i) => i ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1]));
+    ctx.stroke();
+  };
+  if (action === 'kick') {
+    // Planting leg stays vertical; kicking leg chambers, extends, then follows through.
+    const swing = Math.sin(ease * Math.PI * 0.92);
+    limb([[-5, 8], [-8, 28], [-10, 48]], 5);
+    limb([[4, 8], [8 + 17 * swing, 24 - 15 * swing], [24 + 35 * swing, 30 - 20 * swing]], 6);
+    limb([[-5, -17], [-15, -3], [-19, 7]], 4);
+    limb([[4, -17], [14, -7], [20, -1]], 4);
+  } else if (action === 'bump') {
+    // Low, joined forearms form a flat platform in front of the body.
+    limb([[-6, -17], [-15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
+    limb([[5, -17], [15, -2], [2, 9 + 3 * Math.sin(ease * Math.PI)]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  } else if (action === 'set') {
+    // Both hands rise above the forehead with fingers open in a setting triangle.
+    limb([[-6, -17], [-14, -30], [-9, -42]], 4);
+    limb([[5, -17], [13, -30], [8, -42]], 4);
+    limb([[-9, -42], [-5, -47], [0, -42], [5, -47], [8, -42]], 3);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  } else if (action === 'spike') {
+    // Hitting arm loads behind the head and whips down across the front.
+    const swing = Math.sin(ease * Math.PI);
+    limb([[-6, -17], [-15, -6], [-19, 6]], 4);
+    limb([[5, -17], [13, -32 - 9 * swing], [21, -39 + 47 * ease]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28 - 10 * swing], [10, 48 - 8 * swing]], 5);
+  } else if (action === 'throw') {
+    // Shoulder rotation and full arm extension give the throw a clear release.
+    const wind = Math.sin(ease * Math.PI);
+    limb([[-6, -17], [-14, -5], [-18, 7]], 4);
+    limb([[5, -17], [13, -30 + 24 * ease], [20 + 10 * wind, -21 + 15 * ease]], 5);
+    limb([[-5, 8], [-7, 28], [-10, 48]], 5);
+    limb([[4, 8], [7, 28], [10, 48]], 5);
+  }
+  ctx.restore();
+}
+
 
 const W = 1280;
 const H = 720;
@@ -114,7 +170,6 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
   const goalFlashColorRef = useRef('#FFD700');
   const p1PenDirRef = useRef(null);
   const p2PenDirRef = useRef(null);
-  useClipRecorder(canvasRef);
   const remoteInputRef = useRef(null);
   const remoteStateRef = useRef(null);
   const onStateExportRef = useRef(null);
@@ -165,16 +220,16 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
 
-    const char1 = getCharData(p1Char);
-    const char2 = getCharData(p2Char);
-    if (!char1 || !char2) return;
-    let lanUnsubscribe = null;
     if (lanConnection) {
-      lanUnsubscribe = lanConnection.onMessage((msg) => {
+      lanConnection.onMessage((msg) => {
         if (msg && msg.type === 'input') remoteInputRef.current = msg.input;
         if (msg && msg.type === 'state' && msg.state && lanRole !== 'host') remoteStateRef.current = msg.state;
       });
     }
+
+    const char1 = getCharData(p1Char);
+    const char2 = getCharData(p2Char);
+    if (!char1 || !char2) return;
     // Never gate CPU/bot character construction on unlock ownership.
     const safeChar1 = { ...char1, stats: char1.stats || {}, color: char1.color || '#FFD700', name: char1.name || 'Yellow' };
     const safeChar2 = { ...char2, stats: char2.stats || {}, color: char2.color || '#AA44FF', name: char2.name || 'Opponent' };
@@ -544,6 +599,24 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
       // Freeze all inputs during post-goal countdown
       if (resetCountdownRef.current > 0) { p1In = noInput; p2In = noInput; if (f1bIn) f1bIn = noInput; if (f2bIn) f2bIn = noInput; }
 
+      // Soccer maps the primary action buttons to a ball kick. Never pass
+      // fighting signatures, powers, heavies, or supers into fighter.js.
+      const soccerInputs = teamMode ? [p1In, f1bIn || noInput, p2In, f2bIn || noInput] : [p1In, p2In];
+      const soccerKickRequests = allFighters.map((fighter, index) => {
+        const action = soccerInputs[index] || noInput;
+        const held = !!(action.sig || action.power);
+        const pressed = held && !fighter._soccerKickWasDown;
+        fighter._soccerKickWasDown = held;
+        return { kick: pressed, power: !!action.power, down: !!action.down };
+      });
+      const fighterOnlyMovement = input => ({
+        ...input, sig: false, power: false, superMove: false, heavy: false,
+      });
+      p1In = fighterOnlyMovement(p1In);
+      p2In = fighterOnlyMovement(p2In);
+      if (f1bIn) f1bIn = fighterOnlyMovement(f1bIn);
+      if (f2bIn) f2bIn = fighterOnlyMovement(f2bIn);
+
       // ── Penalty shootout state machine ──
       if (penPhaseRef.current) {
         const targetIsRight = penTargetGoalRef.current === 'right';
@@ -650,6 +723,11 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         updateFighter(f1b, f1bIn || noInput, fieldPlatforms, W, H, f2);
         updateFighter(f2b, f2bIn || noInput, fieldPlatforms, W, H, f1);
       }
+      // Fighting attack state and hitboxes are never part of soccer.
+      allFighters.forEach(f => {
+        f.attackData = null;
+        if (f.state === 'attacking' || f.state === 'attackHold' || f.state === 'superAttack') f.state = 'idle';
+      });
       // Update emote timers — cancel if airborne, decrement timer
       allFighters.forEach(f => {
         if (f.emote && f.emote.timer > 0) {
@@ -706,76 +784,8 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         ball.vx = 0; ball.vy = 0;
       }
 
-      // Soccer power: launch the ball — only when touching it & it's in front; shot goes the way you face.
-      allFighters.forEach((f) => {
-        if (penPhaseRef.current) return;
-        if (f._soccerPowerActivated) {
-          f._soccerPowerActivated = false;
-          const dx = ball.x - f.x;
-          const front = Math.sign(dx) === f.facing || Math.abs(dx) < 16;
-          const near = Math.abs(dx) < 140 && Math.abs(ball.y - (f.y - 40)) < 90;
-          if (!front || !near) return; // must be touching the ball, and it must be in front of you
-          const team = f.team;
-          const isP1 = f === f1;
-          const isP2 = f === f2;
-          const low = isP1 ? (_rawP1?.down ?? p1In?.down ?? false) : isP2 ? (_rawP2?.down ?? p2In?.down ?? false) : false;
-          if (ball._prePowerDamage !== undefined) ball.damage = ball._prePowerDamage;
-          ball._prePowerDamage = ball.damage;
-          ball.damage = 3.0;
-          ball.lastTeam = team;
-          ball.lastTouch = f;
-          if (!f.grounded) {
-            // BICYCLE KICK — airborne power shot aims at top corner of net; triggers slow-mo
-            f._bicycleKick = 28;
-            slowMoRef.current = 0.6;
-            const attackGoalX = f.facing > 0 ? GOAL_LINE_R : GOAL_LINE_L;
-            const ddx = attackGoalX - ball.x;
-            const ddy = 475 - ball.y; // target the very top of the net (crossbar at 480)
-            const ddist = Math.sqrt(ddx * ddx + ddy * ddy) || 1;
-            const bspeed = 22; // slower — easier for keeper to save
-            ball.vx = (ddx / ddist) * bspeed;
-            ball.vy = (ddy / ddist) * bspeed;
-            shakeMag = Math.max(shakeMag, 16);
-            sfx.superActivate();
-          } else {
-            // GROUNDED POWER SHOT — Down = bottom of net, no Down = top of net
-            ball.vx = f.facing * 24 * (f.statPowerMul || 1) + f.vx * 0.3;
-            ball.vy = low ? 6 : -14;
-            shakeMag = Math.max(shakeMag, 12);
-            sfx.power();
-          }
-          registerShot(team);
-        }
-      });
-
-      // Super-move button → lofted chip, only when near the ball & facing it; goes the way you face
-      allFighters.forEach((f) => {
-        if (penPhaseRef.current) return;
-        const isP1 = f === f1;
-        const isP2 = f === f2;
-        const superPressed = isP1 ? (_rawP1?.superMove ?? p1In?.superMove ?? false) : isP2 ? (_rawP2?.superMove ?? p2In?.superMove ?? false) : false;
-        if (superPressed && !f._soccerChipLaunched) {
-          f._soccerChipLaunched = true;
-          const dx = ball.x - f.x;
-          const front = Math.sign(dx) === f.facing || Math.abs(dx) < 16;
-          const near = Math.abs(dx) < 140 && Math.abs(ball.y - (f.y - 40)) < 90;
-          if (front && near) {
-            if (ball._prePowerDamage !== undefined) ball.damage = ball._prePowerDamage;
-            ball._prePowerDamage = ball.damage;
-            ball.damage = 3.0;
-            ball.lastTeam = f.team;
-            ball.lastTouch = f;
-            ball.vx = f.facing * 10 + f.vx * 0.2; // high and forward arc
-            ball.vy = -16; // goes high but doesn't hit the roof
-            shakeMag = Math.max(shakeMag, 13);
-            sfx.superActivate();
-          }
-        }
-        if (!superPressed) f._soccerChipLaunched = false;
-      });
-
       // Tick down bicycle-kick animation timers
-      allFighters.forEach(f => { if (f._bicycleKick > 0) f._bicycleKick--; });
+      allFighters.forEach(f => { if (f._bicycleKick > 0) f._bicycleKick--; if (f._kickAnim > 0) f._kickAnim--; });
 
       // Ball physics — lighter drag so shots fly truer (more natural flight)
       ball.prevX = ball.x;
@@ -890,6 +900,7 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
           // Body bounces only transfer ownership — they never increase ball.damage
           ball.lastTeam = team;
           ball.lastTouch = f;
+          f._kickAnim = 16;
           const force = (3 + Math.abs(f.vx) * 0.2) * ball.damage * (f.statPowerMul || 1);
           ball.vx = (dx / dist) * force + f.vx * 0.8;
           ball.vy = (dy / dist) * force - 3;
@@ -897,42 +908,32 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         }
       });
 
-      // Attack-ball collision — launch ball (sig only, no heavy in soccer) — skip during penalties
-      // Must be touching the ball AND it must be in front; shot goes the way you face (works in the air too).
-      const _allInputs = teamMode ? [p1In, f1bIn || noInput, p2In, f2bIn || noInput] : [p1In, p2In];
+      // Soccer kick action: a clean ball interaction, not a fighter attack or hitbox.
       allFighters.forEach((f, idx) => {
-        if (penPhaseRef.current) return;
-        if (f.attackData && f.attackData.progress > 0.1 && f.attackData.progress < 0.85 && !f.attackData._ballHit) {
-          const dx = ball.x - f.x;
-          const dy = ball.y - (f.y - 30);
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          const front = Math.sign(dx) === f.facing || Math.abs(dx) < 16;
-          if (dist < 140 && front) {
-            f.attackData._ballHit = true;
-            if (ball._prePowerDamage !== undefined) { ball.damage = ball._prePowerDamage; ball._prePowerDamage = undefined; }
-            const team = f.team;
-            ball.damage = Math.min(ball.damage + 0.1, 3); // attacks build knockback slowly; 3.0x max
-            ball.lastTeam = team;
-            const basePower = f.attackData.damage * 0.4 * (f.statPowerMul || 1);
-            const power = basePower * ball.damage * attackMul;
-            ball.vx = f.facing * power + f.vx * 0.5;
-            if (_allInputs[idx] && _allInputs[idx].down) {
-              ball.vy = Math.abs(power) * 0.4 + 3;
-            } else {
-              ball.vy = -Math.abs(power) * 1.0 - 5;
-            }
-            ball.lastTouch = f;
-            registerShot(team);
-            shakeMag = Math.max(shakeMag, 6);
-            sfx.hit();
-          }
-        }
+        const action = soccerKickRequests[idx];
+        if (!action?.kick || penPhaseRef.current) return;
+        const dx = ball.x - f.x;
+        const dy = ball.y - (f.y - 30);
+        const dist = Math.hypot(dx, dy);
+        const front = Math.sign(dx) === f.facing || Math.abs(dx) < 20;
+        if (dist >= 145 || !front) return;
+        const team = f.team;
+        const strength = (action.power ? 23 : 14) * (f.statPowerMul || 1);
+        ball.lastTeam = team;
+        ball.lastTouch = f;
+        ball.damage = Math.min(3, Math.max(1, ball.damage || 1) + (action.power ? 0.25 : 0.05));
+        ball.vx = f.facing * strength + f.vx * 0.55;
+        ball.vy = action.down ? Math.max(3, strength * 0.22) : -Math.max(6, strength * 0.62);
+        f._kickAnim = 16;
+        registerShot(team);
+        shakeMag = Math.max(shakeMag, action.power ? 9 : 4);
+        sfx.soccerKick(!!action.power);
       });
 
       // Freeze ball at center during post-goal countdown
       if (resetCountdownRef.current > 0) { ball.x = 640; ball.y = 300; ball.vx = 0; ball.vy = 0; ball.damage = 1; ball.trail = []; }
 
-      // ── Timer: 90 (180 internal) <GameIcon emoji="→" size={14} /> 30 extra time (60 internal) <GameIcon emoji="→" size={14} /> sudden death OR penalties ──
+      // ── Timer: 90 (180 internal) <GameIcon icon="arrowRight" size={14} /> 30 extra time (60 internal) <GameIcon icon="arrowRight" size={14} /> sudden death OR penalties ──
       if (gameRef.current.timer >= (gameRef.current.maxTime || baseTime) && !suddenDeathRef.current && !penPhaseRef.current) {
         const p1Won = scoreRef.current.p1 > scoreRef.current.p2 ? true : scoreRef.current.p2 > scoreRef.current.p1 ? false : null;
         if (p1Won === null) {
@@ -1065,7 +1066,7 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         const _jerseyOn = (f === f1 || (teamMode && f === f1b)) ? p1Jersey : (f === f2 || (teamMode && f === f2b)) ? p2Jersey : true;
         if (_jerseyOn) {
           // Jersey on — base character only, no skins/accessories underneath.
-          drawStickman(ctx, f.x, f.y, f.char.color, f.facing, f.frame, fScale, f.char.isSpirit, f.state, f.char, f.powerActive, true, null, f.emote, f.attackData);
+          drawStickman(ctx, f.x, f.y, f.char.color, f.facing, f.frame, fScale, f.char.isSpirit, f.state, f.char, f.powerActive, true, null, f.emote, f.attackData, { vx: f.vx || 0, vy: f.vy || 0, grounded: !!f.grounded, dashTimer: f.dashTimer || 0, dashDir: f.dashDirection || 0, wallSlide: !!f.wallSlide, wallSide: f.wallSide || 0, hitSide: f._hitSide || 0, memo: (f._rigMemo = f._rigMemo || {}) });
           drawSoccerKit(ctx, f.x, f.y, f.char.color, f.char.id, f.frame, fScale, f.state, f.facing, f.powerActive);
         } else {
           // No jersey — render skins + accessories normally.
@@ -1074,24 +1075,22 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
           const skinParts = getSkinParts(f.char.id, equippedSkins);
           const accs = getEquippedAccessories(mergedAccessories, f.char.id);
           const skinColor = crossoverColors ? crossoverColors.primary : getCharRenderColor(f.char.id, equippedSkins);
-          skinParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, f.x, f.y, p.type, p.color, f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive));
-          accs.filter(a => isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, f.x, f.y, a.type, skinColor && a.type === 'soccer_kit' ? skinColor : resolveAccColor(a, f.char), f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive));
-          drawStickman(ctx, f.x, f.y, renderColor, f.facing, f.frame, fScale, f.char.isSpirit, f.state, f.char, f.powerActive, true, null, f.emote, f.attackData);
-          skinParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, f.x, f.y, p.type, p.color, f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive));
-          accs.filter(a => !isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, f.x, f.y, a.type, skinColor && a.type === 'soccer_kit' ? skinColor : resolveAccColor(a, f.char), f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive));
+          skinParts.filter(p => isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, f.x, f.y, p.type, p.color, f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive, f.emote));
+          accs.filter(a => isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, f.x, f.y, a.type, skinColor && a.type === 'soccer_kit' ? skinColor : resolveAccColor(a, f.char), f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive, f.emote));
+          drawStickman(ctx, f.x, f.y, renderColor, f.facing, f.frame, fScale, f.char.isSpirit, f.state, f.char, f.powerActive, true, null, f.emote, f.attackData, { vx: f.vx || 0, vy: f.vy || 0, grounded: !!f.grounded, dashTimer: f.dashTimer || 0, dashDir: f.dashDirection || 0, wallSlide: !!f.wallSlide, wallSide: f.wallSide || 0, hitSide: f._hitSide || 0, memo: (f._rigMemo = f._rigMemo || {}) });
+          skinParts.filter(p => !isBehindAccessory(p.type)).forEach(p => drawAccessory(ctx, f.x, f.y, p.type, p.color, f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive, f.emote));
+          accs.filter(a => !isBehindAccessory(a.type)).forEach(a => drawAccessory(ctx, f.x, f.y, a.type, skinColor && a.type === 'soccer_kit' ? skinColor : resolveAccColor(a, f.char), f.frame, fScale, f.char.id, f.state, f.facing, f.powerActive, f.emote));
         }
         ctx.restore();
+        if (f._kickAnim > 0 && f._bicycleKick <= 0) {
+          drawSportActionPose(ctx, f.x, f.y, f.facing, 'kick', 1 - f._kickAnim / 16, f.char.color);
+        }
         drawShikigamiFollower(ctx, f, equippedShikigamiRef.current?.[f.char.id], f.frame, 1);
         if (f._bicycleKick > 0) {
-          // Swinging legs + follow-through arc over the ball (the "bicycle")
-          const prog = Math.min(1, f._bicycleKick / 28);
-          ctx.save();
-          ctx.strokeStyle = f.char.color; ctx.lineWidth = 4; ctx.globalAlpha = 0.65;
-          const a0 = -Math.PI * 0.95 + prog * Math.PI * 1.5;
-          ctx.beginPath(); ctx.arc(f.x, f.y - 30, 44, a0, a0 + Math.PI * 0.75); ctx.stroke();
-          ctx.globalAlpha = 0.4; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.arc(f.x, f.y - 30, 44, a0 + Math.PI * 0.5, a0 + Math.PI * 1.1); ctx.stroke();
-          ctx.restore();
+          // The body rotation already sells the bicycle kick. Avoid the old
+          // decorative half-circle slash that looked like an unrelated attack.
+          drawSportActionPose(ctx, f.x, f.y, f.facing, 'kick',
+            1 - f._bicycleKick / 28, f.char.color);
         }
         if (headSoccer) {
           const s = 36 * fScale;
@@ -1157,6 +1156,13 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         ctx.fillText('x' + ball.damage.toFixed(1), ball.x, ball.y - ball.r - 4);
       }
       ctx.restore();
+
+      allFighters.forEach((fighter, index) => drawOffscreenIndicator(ctx, {
+        x: fighter.x, y: fighter.y - 30, label: `P${index + 1}`, color: fighter.char?.color || '#FFFFFF',
+      }));
+      if (ball.alive || gameRef.current.phase === 'play') {
+        drawOffscreenIndicator(ctx, { x: ball.x, y: ball.y, label: 'BALL', color: '#FFE27A' });
+      }
 
       ctx.restore();
 
@@ -1246,7 +1252,7 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
         // Instructions under the score
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = 'bold 8px Orbitron';
-        ctx.fillText('SHOOTER: <GameIcon emoji="↑" size={14} />=high  <GameIcon emoji="↓" size={14} />=low  |  KEEPER: <GameIcon emoji="↑" size={14} />=jump', W / 2, 138);
+        ctx.fillText('SHOOTER: <GameIcon icon="arrowUp" size={14} />=high  <GameIcon icon="arrowDown" size={14} />=low  |  KEEPER: <GameIcon icon="arrowUp" size={14} />=jump', W / 2, 138);
 
         if (penStateRef.current === 'input') {
           const shooterName = penShooterRef.current === 1 ? char1.name : char2.name;
@@ -1323,11 +1329,10 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
 
     return () => {
       if (gameRef.current) gameRef.current.running = false;
-      lanUnsubscribe?.();
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
     };
-  }, [gameStarted, p1Char, p2Char, p2IsCPU, cpuDifficulty, headSoccer, penaltiesEnabled, penaltiesOnly, lanConnection, lanRole]);
+  }, [gameStarted, p1Char, p2Char, p2IsCPU, cpuDifficulty, headSoccer, penaltiesEnabled, penaltiesOnly]);
 
   const finishQuit = () => {
     if (gameRef.current) { gameRef.current.running = false; onEnd?.({ p1Won: false, score: scoreRef.current, teamMode }); }
@@ -1359,17 +1364,18 @@ export default function SoccerFighter({ p1Char, p2Char, p2IsCPU, p1IsCPU = false
   // when paused or finished so the player can click buttons with the controller.
   useEffect(() => {
     window.__el6GameplayActive = !winner;
-    return () => { window.__el6GameplayActive = false; };
-  }, [winner]);
+    window.__el6GameplayCaptureActive = gameStarted && !winner;
+    return () => { window.__el6GameplayActive = false; window.__el6GameplayCaptureActive = false; };
+  }, [gameStarted, winner]);
 
   return (
     <div className="el6-match-viewport">
       <div className="fixed top-4 left-4 z-[100] flex items-center gap-2">
-        {!tournamentMode && <button onClick={finishQuit} className="px-3 py-1 bg-secondary/80 text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon emoji="←" size={14} /> Menu</button>}
-        <button onClick={() => { pausedRef.current = !pausedRef.current; setPaused(v => !v); }} className={`px-3 py-1 bg-secondary/80 text-secondary-foreground rounded font-body text-xs hover:opacity-80 ${tournamentMode ? 'ml-auto' : ''}`}>Pause (ESC)</button>
+        {!tournamentMode && <button onClick={finishQuit} className="px-3 py-1 bg-secondary/80 text-secondary-foreground rounded font-body text-xs hover:opacity-80"><GameIcon icon="info" size={14} /> Menu</button>}
+        <button onClick={() => { pausedRef.current = !pausedRef.current; setPaused(v => !v); }} className={`el6-match-pause-button el6-controller-pause-trigger px-3 py-2 bg-secondary/90 text-secondary-foreground rounded-lg font-heading text-xs hover:opacity-80 ${tournamentMode ? 'ml-auto' : ''}`}>PAUSE (ESC)</button>
       </div>
       <GameCanvasPortal>
-        <canvas ref={canvasRef} width={W} height={H}
+        <canvas ref={canvasRef} width={W} height={H} data-e6-game-canvas="true"
                 className="el6-match-canvas el6-sport-canvas"
                 style={{ width: '100%', maxWidth: '1280px', aspectRatio: '16 / 9', height: 'auto' }}
               />

@@ -13,7 +13,6 @@ import StagePreview from './StagePreview.jsx';
 import { directionVector, makeMotionStep, normalizeMotion, sampleMotion } from './StageMotionRuntime.js';
 import GameIcon from "./GameIcon.jsx";
 import { HAZARD_TYPES, OBJECT_TYPES, makeHazard, makeObject } from './stageHazards.js';
-import { decodeStageClipboard } from './stageClipboard.js';
 
 const BACKDROPS = STAGE_BACKDROPS;
 
@@ -70,7 +69,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
   const [drag, setDrag] = useState(null);
   const [mousePos, setMousePos] = useState(null);
   const [stageName, setStageName] = useState('');
-  const [stageEmoji, setStageEmoji] = useState('🎨');
+  const [stageIcon, setStageIcon] = useState('map');
   const [backdrop, setBackdrop] = useState('splitcity');
   const [showGrid, setShowGrid] = useState(true);
   const [gridLock, setGridLock] = useState(false);
@@ -141,67 +140,39 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
   const [hazardH, setHazardH] = useState(40);
   const [hazardMotion, setHazardMotion] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [hierarchySearch, setHierarchySearch] = useState('');
-  // Core edit history snapshots. Keep this history bounded and data-only so undo/redo
-  // cannot retain canvas objects or React references. Editor viewport state is excluded.
-  const historyRef = useRef([]);
-  const historyCursorRef = useRef(-1);
-  const skipHistoryRef = useRef(false);
-  const [historyState, setHistoryState] = useState({ length: 0, cursor: -1 });
-  const makeHistorySnapshot = () => ({
-    platforms: JSON.parse(JSON.stringify(platforms)), hazards: JSON.parse(JSON.stringify(hazards)),
-    objects: JSON.parse(JSON.stringify(objects)), freehandStrokes: JSON.parse(JSON.stringify(freehandStrokes)),
-    spawnPoints: JSON.parse(JSON.stringify(spawnPoints)), backdrop, perimeter: JSON.parse(JSON.stringify(perimeter)),
-    stageCamera: JSON.parse(JSON.stringify(stageCamera)), stageName, stageEmoji,
-  });
-  const restoreHistorySnapshot = (snapshot) => {
-    if (!snapshot) return;
-    skipHistoryRef.current = true;
-    setPlatforms(snapshot.platforms || []); setHazards(snapshot.hazards || []); setObjects(snapshot.objects || []);
-    setFreehandStrokes(snapshot.freehandStrokes || []); setSpawnPoints(snapshot.spawnPoints || []);
-    setBackdrop(snapshot.backdrop || 'splitcity'); setPerimeter(snapshot.perimeter || perimeter);
-    setStageCamera(snapshot.stageCamera || { zoom: 1, motion: null });
-    setStageName(snapshot.stageName || ''); setStageEmoji(snapshot.stageEmoji || '🎨');
-  };
-  const pushHistorySnapshot = (snapshot) => {
-    const history = historyRef.current;
-    if (historyCursorRef.current >= 0 && JSON.stringify(history[historyCursorRef.current]) === JSON.stringify(snapshot)) return;
-    const next = history.slice(0, historyCursorRef.current + 1); next.push(snapshot);
-    if (next.length > 60) next.shift();
-    historyRef.current = next; historyCursorRef.current = next.length - 1;
-    setHistoryState({ length: next.length, cursor: historyCursorRef.current });
-  };
-  const undoEdit = () => {
-    if (historyCursorRef.current <= 0) return;
-    historyCursorRef.current -= 1; setHistoryState({ length: historyRef.current.length, cursor: historyCursorRef.current });
-    restoreHistorySnapshot(historyRef.current[historyCursorRef.current]);
-  };
-  const redoEdit = () => {
-    if (historyCursorRef.current >= historyRef.current.length - 1) return;
-    historyCursorRef.current += 1; setHistoryState({ length: historyRef.current.length, cursor: historyCursorRef.current });
-    restoreHistorySnapshot(historyRef.current[historyCursorRef.current]);
-  };
-  useEffect(() => {
-    const snapshot = makeHistorySnapshot();
-    if (skipHistoryRef.current) { skipHistoryRef.current = false; return; }
-    pushHistorySnapshot(snapshot);
-  // Snapshot only editable stage data, intentionally excluding selection/camera zoom.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [platforms, hazards, objects, freehandStrokes, spawnPoints, backdrop, perimeter, stageCamera, stageName, stageEmoji]);
 
   useEffect(() => { music.play('menu'); return () => music.stop(); }, []);
   useEffect(() => {
     const key = (e) => {
       if (tab !== 'editor') return;
-      const target = e.target; if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-      if (!(e.ctrlKey || e.metaKey)) return;
-      const k=e.key.toLowerCase();
-      if(k==='z'){e.preventDefault();undoEdit();}
-      if(k==='y'){e.preventDefault();redoEdit();}
-      if(k==='c'){e.preventDefault();copySelection();}
-      if(k==='v'){e.preventDefault();pasteFromSystemClipboard();}
-      if(k==='d'){e.preventDefault();duplicateSelection();}
-      if(k==='a' && mode==='select'){e.preventDefault();setSelectedEntities([...platforms.map((_,i)=>({kind:'platform',index:i})),...hazards.map((_,i)=>({kind:'hazard',index:i})),...objects.map((_,i)=>({kind:'object',index:i})),...freehandStrokes.map((_,i)=>({kind:'freehand',index:i}))]);}
+      const k = e.key.toLowerCase();
+      const isTyping = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || e.target.isContentEditable);
+      // Never intercept browser/editor shortcuts while the user is entering text.
+      if (isTyping) return;
+      if (e.ctrlKey || e.metaKey) {
+        if (k==='c' && mode==='select'){e.preventDefault();copySelection();}
+        if (k==='v' && mode==='select'){e.preventDefault();pasteSelection();}
+        if (k==='a' && mode==='select'){e.preventDefault();setSelectedEntities([...platforms.map((_,i)=>({kind:'platform',index:i})),...hazards.map((_,i)=>({kind:'hazard',index:i})),...objects.map((_,i)=>({kind:'object',index:i})),...freehandStrokes.map((_,i)=>({kind:'freehand',index:i}))]);}
+        return;
+      }
+      if (e.altKey) return;
+      // Delete/Backspace removes the current selection, safely descending per type
+      // so indexes of remaining entities do not shift before removal.
+      if ((k === 'delete' || k === 'backspace') && mode === 'select' && selectedEntities.length) {
+        e.preventDefault();
+        const byKind = { platform:[], hazard:[], object:[], freehand:[] };
+        selectedEntities.forEach(sel => { if (byKind[sel.kind] && Number.isInteger(sel.index)) byKind[sel.kind].push(sel.index); });
+        Object.keys(byKind).forEach(kind => byKind[kind] = [...new Set(byKind[kind])].sort((a,b)=>b-a));
+        setPlatforms(prev => prev.filter((_,i)=>!byKind.platform.includes(i)));
+        setHazards(prev => prev.filter((_,i)=>!byKind.hazard.includes(i)));
+        setObjects(prev => prev.filter((_,i)=>!byKind.object.includes(i)));
+        setFreehandStrokes(prev => prev.filter((_,i)=>!byKind.freehand.includes(i)));
+        setSelectedEntities([]); setPasteArmed(false); return;
+      }
+      if (e.shiftKey) return;
+      const shortcuts = { p:'add', f:'freehand', s:'select', c:'cursor', r:'remove', v:'spawn', t:'motion', b:'perimeter', k:'camera', h:'hazard', i:'item', m:'move' };
+      if (shortcuts[k]) { e.preventDefault(); setMode(shortcuts[k]); setPasteArmed(false); setSelectedEntities([]); }
+      if (k === 'g') { e.preventDefault(); setShowGrid(v => !v); }
     };
     window.addEventListener('keydown',key); return()=>window.removeEventListener('keydown',key);
   }, [tab,mode,platforms,hazards,objects,selectedEntities,clipboardEntities]);
@@ -210,11 +181,9 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
   useEffect(() => {
     const c = canvasRef.current; if (!c) return;
     const ctx = c.getContext('2d');
-    let r = true; let f = 0; let lastDrawAt = 0;
-    const loop = (now = 0) => {
-      if (!r) return;
-      if (now - lastDrawAt < 33) { requestAnimationFrame(loop); return; }
-      lastDrawAt = now; f += 2; // render at ~30fps while keeping animation time in 60fps units
+    let r = true; let f = 0;
+    const loop = () => {
+      if (!r) return; f++;
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
       // Render the same procedural backdrop used by real stages.
       drawStageBackground(ctx, CANVAS_W, CANVAS_H, f, backdrop, null, null);
@@ -299,7 +268,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
         ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.5;
         ctx.strokeRect(p.x, p.y, p.w, p.h);
         ctx.fillStyle = '#FFFFFF'; ctx.font = '9px Orbitron'; ctx.textAlign = 'left';
-        ctx.fillText(`#${i + 1} ${mat.name}${p.move ? ' ⛯' : ''}${p.destroyable ? ' 💥' : ''}`, p.x + 4, p.y - 4);
+        ctx.fillText(`#${i + 1} ${mat.name}${p.move ? ' ' : ''}${p.destroyable ? ' ' : ''}`, p.x + 4, p.y - 4);
         // Destroyable platform indicator — crack pattern overlay
         if (p.destroyable) {
           ctx.strokeStyle = 'rgba(255,100,50,0.5)'; ctx.lineWidth = 1.5;
@@ -493,9 +462,9 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     setPasteArmed(true);
     try { await navigator.clipboard?.writeText(JSON.stringify(payload)); } catch {}
   };
-  const pasteSelectionAt = (targetX = null, targetY = null, source = clipboardEntities) => {
-    if (!source.length) return;
-    const first = source[0]?.data || {};
+  const pasteSelectionAt = (targetX = null, targetY = null) => {
+    if (!clipboardEntities.length) return;
+    const first = clipboardEntities[0]?.data || {};
     const anchor = first?.x != null && first?.y != null
       ? { x: Number(first.x), y: Number(first.y) }
       : first?.points?.length
@@ -504,7 +473,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     const dx = targetX == null ? 40 : Number(targetX) - anchor.x;
     const dy = targetY == null ? 40 : Number(targetY) - anchor.y;
     const newSel=[]; const nextP=[...platforms], nextH=[...hazards], nextO=[...objects], nextF=[...freehandStrokes];
-    source.forEach(item=>{
+    clipboardEntities.forEach(item=>{
       const d=JSON.parse(JSON.stringify(item.data || {}));
       if(item.kind==='platform'){
         d.x+=dx; d.y+=dy; newSel.push({kind:'platform',index:nextP.length}); nextP.push(d);
@@ -522,27 +491,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     });
     setPlatforms(nextP); setHazards(nextH); setObjects(nextO); setFreehandStrokes(nextF); setSelectedEntities(newSel); setPasteArmed(false);
   };
-  const pasteFromSystemClipboard = async () => {
-    // Prefer a valid stage selection copied from another editor instance/app; fall back
-    // to this editor's in-memory clipboard if browser permissions deny clipboard reads.
-    try {
-      const external = decodeStageClipboard(await navigator.clipboard?.readText?.());
-      if (external.length) { setClipboardEntities(external); pasteSelectionAt(null, null, external); return; }
-    } catch { /* permission/security error: local clipboard remains usable */ }
-    pasteSelection();
-  };
   const pasteSelection = () => pasteSelectionAt(null, null);
-  const duplicateSelection = () => {
-    if (!selectedEntities.length) return;
-    const payload = selectedEntities.map(sel => {
-      const sourceData = sel.kind === 'platform' ? platforms[sel.index]
-        : sel.kind === 'hazard' ? hazards[sel.index]
-        : sel.kind === 'object' ? objects[sel.index]
-        : freehandStrokes[sel.index];
-      return sourceData ? { kind: sel.kind, data: JSON.parse(JSON.stringify(sourceData)) } : null;
-    }).filter(Boolean);
-    setClipboardEntities(payload); pasteSelectionAt(null, null, payload);
-  };
 
   const flipSelectionHorizontally = () => {
     if (!selectedEntities.length) return;
@@ -556,31 +505,6 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     setFreehandStrokes(prev=>prev.map((st,i)=>selectedEntities.some(s=>s.kind==='freehand'&&s.index===i) ? {...st,points:(st.points||[]).map(pt=>({x:flipX(pt.x),y:pt.y}))} : st));
   };
 
-
-  // Selection alignment/distribution utilities operate on entity bounding boxes and
-  // preserve each object's shape, motion settings, and material.
-  const moveSelectedByOffsets = (offsets) => {
-    const dxByIndex = offsets.map(o => o.dx || 0), dyByIndex = offsets.map(o => o.dy || 0);
-    setPlatforms(prev => prev.map((p,i) => { const k=selectedEntities.findIndex(s=>s.kind==='platform'&&s.index===i); return k<0 ? p : {...p,x:p.x+dxByIndex[k],y:p.y+dyByIndex[k]}; }));
-    setHazards(prev => prev.map((h,i) => { const k=selectedEntities.findIndex(s=>s.kind==='hazard'&&s.index===i); if(k<0)return h; const dx=dxByIndex[k],dy=dyByIndex[k]; return {...h,x:h.x+dx,y:h.y+dy, ...(h.move?{move:{...h.move,startX:(h.move.startX??h.x)+dx,startY:(h.move.startY??h.y)+dy}}:{})}; }));
-    setObjects(prev => prev.map((o,i) => { const k=selectedEntities.findIndex(s=>s.kind==='object'&&s.index===i); if(k<0)return o; const dx=dxByIndex[k],dy=dyByIndex[k]; return {...o,x:o.x+dx,y:o.y+dy,_originX:(o._originX??o.x)+dx,_originY:(o._originY??o.y)+dy}; }));
-    setFreehandStrokes(prev => prev.map((st,i) => { const k=selectedEntities.findIndex(s=>s.kind==='freehand'&&s.index===i); if(k<0)return st; const dx=dxByIndex[k],dy=dyByIndex[k]; return {...st,points:(st.points||[]).map(pt=>({x:pt.x+dx,y:pt.y+dy})), ...(st.move?{move:{...st.move,startX:(st.move.startX??0)+dx,startY:(st.move.startY??0)+dy}}:{})}; }));
-  };
-  const alignSelection = (edge) => {
-    const boxes=selectedEntities.map(sel=>entityBox(sel.kind,sel.index)); if(boxes.length<2||boxes.some(b=>!b))return;
-    const minX=Math.min(...boxes.map(b=>b.x)),maxX=Math.max(...boxes.map(b=>b.x+b.w),),minY=Math.min(...boxes.map(b=>b.y)),maxY=Math.max(...boxes.map(b=>b.y+b.h));
-    const target=edge==='left'?minX:edge==='right'?maxX:edge==='top'?minY:edge==='bottom'?maxY:edge==='centerX'?(minX+maxX)/2:(minY+maxY)/2;
-    moveSelectedByOffsets(boxes.map(b=>({dx:edge==='left'?minX-b.x:edge==='right'?maxX-(b.x+b.w):edge==='centerX'?target-(b.x+b.w/2):0,dy:edge==='top'?minY-b.y:edge==='bottom'?maxY-(b.y+b.h):edge==='centerY'?target-(b.y+b.h/2):0})));
-  };
-  const distributeSelection = (axis) => {
-    const entries=selectedEntities.map((sel,i)=>({sel,i,b:entityBox(sel.kind,sel.index)})).filter(e=>e.b).sort((a,b)=>axis==='x'?a.b.x-b.b.x:a.b.y-b.b.y);
-    if(entries.length<3)return; const first=entries[0].b,last=entries[entries.length-1].b;
-    const firstStart=axis==='x'?first.x:first.y,lastEnd=axis==='x'?last.x+last.w:last.y+last.h;
-    const totalSize=entries.reduce((sum,e)=>sum+(axis==='x'?e.b.w:e.b.h),0),gap=(lastEnd-firstStart-totalSize)/(entries.length-1);
-    let cursor=firstStart; const offsets=selectedEntities.map(()=>({dx:0,dy:0}));
-    entries.forEach((e,idx)=>{const start=axis==='x'?e.b.x:e.b.y; const delta=idx===0||idx===entries.length-1?0:cursor-start; offsets[e.i][axis==='x'?'dx':'dy']=delta; cursor+=(axis==='x'?e.b.w:e.b.h)+gap;});
-    moveSelectedByOffsets(offsets);
-  };
 
   const onDown = (e) => {
     const { x, y } = pos(e);
@@ -876,7 +800,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     setFreehandStrokes(storedFreehand);
     setPlatforms(Array.isArray(stage.freehandStrokes) ? rawPlatforms.filter(p => !p?._freehandSegment) : rawPlatforms);
     setStageName(stage.name || 'Custom Stage');
-    setStageEmoji(stage.emoji || '🎨');
+    setStageIcon(stage.icon || 'map');
     setBackdrop(stage.backdrop || 'splitcity');
     setPerimeter(stage.killPerimeter || { enabled: true, left: -500, right: 1780, top: -600, bottom: 1170, motions: { left: null, right: null, top: null, bottom: null } });
     setStageCamera(stage.stageCamera || { zoom: stage.cameraZoom || 1, motion: stage.cameraMotion || null });
@@ -945,14 +869,6 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
     if (motionTarget.kind === 'hazard') setHazards(prev => prev.map((h,i) => i === motionTarget.index ? { ...h, move: motion, motion } : h));
     if (motionTarget.kind === 'freehand') setFreehandStrokes(prev => prev.map((st,i) => i === motionTarget.index ? { ...st, motion } : st));
   };
-  const stageHierarchy = [
-    ...platforms.map((p, index) => ({ kind: 'platform', index, label: `Platform ${index + 1} · ${MATERIALS.find(m => m.id === p.material)?.name || p.material || 'Normal'}` })),
-    ...hazards.map((h, index) => ({ kind: 'hazard', index, label: `Hazard ${index + 1} · ${HAZARD_TYPES.find(t => t.id === h.type)?.name || h.type}` })),
-    ...objects.map((o, index) => ({ kind: 'object', index, label: `Item ${index + 1} · ${OBJECT_TYPES.find(t => t.id === o.type)?.name || o.type}` })),
-    ...freehandStrokes.map((_, index) => ({ kind: 'freehand', index, label: `Freehand ${index + 1}` })),
-    ...spawnPoints.map((_, index) => ({ kind: 'spawn', index, label: `Spawn P${index + 1}` })),
-  ].filter(item => item.label.toLowerCase().includes(hierarchySearch.trim().toLowerCase()));
-
   const stagePreviewData = {
     platforms: [...platforms.filter(p => !p?._freehandSegment), ...expandFreehandToPlatforms(freehandStrokes)],
     freehandStrokes, hazards, objects, spawnPoints, backdrop, killPerimeter: perimeter,
@@ -983,14 +899,19 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
       <div className="flex justify-between items-center flex-wrap gap-2">
         <h2 className="text-2xl font-heading text-accent tracking-wider">STAGE EDITOR</h2>
         <div className="flex gap-2 flex-wrap">
-          {tab === 'editor' && <><button title="Undo (Ctrl/Cmd+Z)" disabled={historyState.cursor <= 0} onClick={undoEdit} className="px-3 py-1 rounded font-heading text-xs bg-secondary text-secondary-foreground disabled:opacity-40">UNDO</button><button title="Redo (Ctrl/Cmd+Y)" disabled={historyState.cursor >= historyState.length - 1} onClick={redoEdit} className="px-3 py-1 rounded font-heading text-xs bg-secondary text-secondary-foreground disabled:opacity-40">REDO</button><span className="px-2 py-1 rounded bg-secondary/60 text-[9px] text-muted-foreground">HISTORY {Math.max(0, historyState.cursor + 1)}/{historyState.length}</span></>}
           {tab === 'editor' && <button onClick={() => setPreviewOpen(true)} className="px-3 py-1 rounded font-heading text-xs bg-cyan-600 text-white">PREVIEW</button>}
           <button onClick={() => setTab('editor')} className={`px-3 py-1 rounded font-heading text-xs ${tab === 'editor' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>EDIT</button>
           <button onClick={() => setTab('stages')} className={`px-3 py-1 rounded font-heading text-xs ${tab === 'stages' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>SEE STAGES ({savedStages.length})</button>
-          {tab === 'stages' && <button onClick={() => setShowWorldStages(true)} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs"><GameIcon emoji="🌍" size={14} /> WORLD STAGES</button>}
-          <button onClick={onBack} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-sm"><GameIcon emoji="←" size={14} /> BACK</button>
+          {tab === 'stages' && <button onClick={() => setShowWorldStages(true)} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs"><GameIcon icon="globe" size={14} /> WORLD STAGES</button>}
+          <button onClick={onBack} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-sm"><GameIcon icon="info" size={14} /> BACK</button>
         </div>
       </div>
+
+      {tab === 'editor' && <div className="flex flex-wrap gap-1.5 items-center rounded-lg border border-border bg-card/80 px-3 py-2 text-[10px] text-muted-foreground" aria-label="Stage editor keyboard shortcuts">
+        <span className="font-heading text-accent mr-1">KEYBOARD:</span>
+        {['P Platform','F Freehand','S Select','M Move','R Delete','V Spawn','T Motion','B Boundary','K Camera','H Hazard','I Item','C Cursor','G Grid'].map(label => <span key={label} className="rounded bg-secondary px-1.5 py-1">{label.split(' ')[0]} <span className="opacity-70">{label.substring(label.indexOf(' ')+1)}</span></span>)}
+        <span className="ml-auto">Ctrl/Cmd+C copy · Ctrl/Cmd+V paste · Ctrl/Cmd+A select all · Delete removes selection</span>
+      </div>}
 
       {showWorldStages && (
         <WorldStages
@@ -1004,7 +925,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
               spawnPoints: stageData.spawnPoints || null,
               backdrop: stageData.backdrop || s.backdrop || 'city',
               name: s.name || stageData.name || 'Imported Stage',
-              emoji: s.emoji || stageData.emoji || '🎨',
+              icon: s.icon || stageData.icon || 'map',
               hazards: Array.isArray(stageData.hazards) ? stageData.hazards : [],
               objects: Array.isArray(stageData.objects) ? stageData.objects : [],
               freehandStrokes: (Array.isArray(stageData.freehandStrokes) ? stageData.freehandStrokes : []).map(st => sanitizeFreehandStroke(st)).filter(Boolean).slice(0,64),
@@ -1023,7 +944,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
               spawnPoints: stageData.spawnPoints || null,
               backdrop: stageData.backdrop || s.backdrop || 'city',
               name: s.name || stageData.name || 'Downloaded Stage',
-              emoji: s.emoji || stageData.emoji || '🎨',
+              icon: s.icon || stageData.icon || 'map',
               hazards: Array.isArray(stageData.hazards) ? stageData.hazards : [],
               objects: Array.isArray(stageData.objects) ? stageData.objects : [],
               freehandStrokes: (Array.isArray(stageData.freehandStrokes) ? stageData.freehandStrokes : []).map(st => sanitizeFreehandStroke(st)).filter(Boolean).slice(0,64),
@@ -1038,14 +959,14 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
         <div className="flex flex-col gap-3">
           <div className="flex gap-2 flex-wrap">
             <button onClick={() => setShowWorldStages(false)} className="px-3 py-1 bg-accent text-accent-foreground rounded font-heading text-xs">MY STAGES ({savedStages.length})</button>
-            <button onClick={() => setShowWorldStages(true)} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs"><GameIcon emoji="🌍" size={14} /> WORLD STAGES</button>
+            <button onClick={() => setShowWorldStages(true)} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs"><GameIcon icon="globe" size={14} /> WORLD STAGES</button>
           </div>
           {savedStages.length === 0 ? (
             <div className="bg-card border border-border rounded-xl p-8 text-center">
               <p className="text-muted-foreground font-body text-sm">No saved stages yet. Create one in the EDIT tab, or browse WORLD STAGES to play stages made by anyone.</p>
               <div className="flex justify-center gap-2 mt-4">
-                <button onClick={() => setTab('editor')} className="px-4 py-2 bg-accent text-accent-foreground rounded font-heading text-xs hover:opacity-80">GO TO EDITOR <GameIcon emoji="→" size={14} /></button>
-                <button onClick={() => setShowWorldStages(true)} className="px-4 py-2 bg-secondary text-secondary-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon emoji="🌍" size={14} /> WORLD STAGES</button>
+                <button onClick={() => setTab('editor')} className="px-4 py-2 bg-accent text-accent-foreground rounded font-heading text-xs hover:opacity-80">GO TO EDITOR <GameIcon icon="arrowRight" size={14} /></button>
+                <button onClick={() => setShowWorldStages(true)} className="px-4 py-2 bg-secondary text-secondary-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon icon="globe" size={14} /> WORLD STAGES</button>
               </div>
             </div>
           ) : (
@@ -1053,13 +974,13 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
               {savedStages.map((stage, i) => (
                 <div key={i} className="bg-card border border-border rounded-xl p-3 flex flex-col gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-2xl">{stage.emoji || <GameIcon emoji="🎨" size={14} />}</span>
+                    <GameIcon icon={stage.icon || "map"} size={20} />
                     <span className="font-heading text-sm text-foreground">{stage.name || 'Custom Stage'}</span>
                   </div>
                   <StageThumbnail stage={stage} renderFn={renderThumbnail} />
                   <div className="flex gap-2">
-                    <button onClick={() => loadStage(stage, i)} className="flex-1 px-3 py-1.5 bg-accent text-accent-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon emoji="✎" size={14} /> EDIT</button>
-                    <button onClick={() => { if (confirm(`Delete "${stage.name || 'Custom Stage'}"?`)) onDeleteStage?.(i); }} className="px-3 py-1.5 bg-destructive text-destructive-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon emoji="🗑" size={14} /> DELETE</button>
+                    <button onClick={() => loadStage(stage, i)} className="flex-1 px-3 py-1.5 bg-accent text-accent-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon icon="edit" size={14} /> EDIT</button>
+                    <button onClick={() => { if (confirm(`Delete "${stage.name || 'Custom Stage'}"?`)) onDeleteStage?.(i); }} className="px-3 py-1.5 bg-destructive text-destructive-foreground rounded font-heading text-xs hover:opacity-80"><GameIcon icon="trash" size={14} /> DELETE</button>
                   </div>
                   <p className="text-[9px] text-muted-foreground font-body">
                     {(Array.isArray(stage.platforms) ? stage.platforms : []).length} platforms · {BACKDROPS.find(b => b.id === stage.backdrop)?.name || 'Default'}{((stage.hazards || []).length || (stage.objects || []).length) ? ` · ${(stage.hazards || []).length} hazards · ${(stage.objects || []).length} items` : ''}
@@ -1074,20 +995,23 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
       {tab === 'editor' && (
         <>
         <div className="flex gap-2 flex-wrap">
-          <button onClick={() => setMode('add')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'add' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>ADD (drag)</button>
-          <button onClick={() => setMode('freehand')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'freehand' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`}>FREEHAND</button>
-          <button onClick={() => setMode('select')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'select' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>SELECT</button>
+          <button onClick={() => setMode('add')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'add' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`} title="Platform placement: click-drag (P)">ADD (drag)</button>
+          <button onClick={() => setMode('freehand')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'freehand' ? 'bg-accent text-accent-foreground' : 'bg-secondary text-secondary-foreground'}`} title="Draw a freehand platform (F)">FREEHAND</button>
+          <button onClick={() => setMode('select')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'select' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Select and edit objects (S)">SELECT</button>
+          <span className="mx-1 h-6 border-l border-border" aria-hidden="true" />
+          <span className="text-[9px] uppercase tracking-wider text-muted-foreground font-heading">Workspace</span>
           {mode === 'select' && <><button onClick={copySelection} disabled={!selectedEntities.length} className="px-3 py-1 rounded font-heading text-xs bg-secondary text-secondary-foreground disabled:opacity-40">COPY</button><button onClick={pasteSelection} disabled={!clipboardEntities.length} className="px-3 py-1 rounded font-heading text-xs bg-secondary text-secondary-foreground disabled:opacity-40">PASTE</button><button onClick={flipSelectionHorizontally} disabled={!selectedEntities.length} className="px-3 py-1 rounded font-heading text-xs bg-secondary text-secondary-foreground disabled:opacity-40">ROTATE ↔</button><span className="text-[9px] text-muted-foreground">{pasteArmed ? 'CLICK A LOCATION TO PASTE' : `${selectedEntities.length} selected · Shift+drag adds`}</span></>}
-          {mode === 'select' && <div className="flex items-center gap-1 flex-wrap border border-border rounded px-2 py-1"><span className="text-[9px] text-muted-foreground mr-1">ALIGN:</span>{[['left','LEFT'],['centerX','CENTER X'],['right','RIGHT'],['top','TOP'],['centerY','CENTER Y'],['bottom','BOTTOM']].map(([key,label])=><button key={key} disabled={selectedEntities.length<2} onClick={()=>alignSelection(key)} className="px-2 py-1 rounded bg-secondary text-secondary-foreground text-[9px] disabled:opacity-40">{label}</button>)}<span className="text-[9px] text-muted-foreground ml-1">DISTRIBUTE:</span><button disabled={selectedEntities.length<3} onClick={()=>distributeSelection('x')} className="px-2 py-1 rounded bg-secondary text-secondary-foreground text-[9px] disabled:opacity-40">HORIZONTAL</button><button disabled={selectedEntities.length<3} onClick={()=>distributeSelection('y')} className="px-2 py-1 rounded bg-secondary text-secondary-foreground text-[9px] disabled:opacity-40">VERTICAL</button></div>}
-          <button onClick={() => setMode('cursor')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'cursor' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>CURSOR</button>
-          <button onClick={() => setMode('remove')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'remove' ? 'bg-destructive text-destructive-foreground' : 'bg-secondary text-secondary-foreground'}`}>REMOVE</button>
-          <button onClick={() => setMode('spawn')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'spawn' ? 'bg-green-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>SPAWN</button>
-          <button onClick={() => setMode('motion')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'motion' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>MOTION</button>
-          <button onClick={() => setMode('perimeter')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'perimeter' ? 'bg-red-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>KO PERIMETER</button>
-          <button onClick={() => setMode('camera')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'camera' ? 'bg-indigo-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>CAMERA</button>
-          <button onClick={() => setMode('hazard')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'hazard' ? 'bg-orange-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>HAZARD</button>
-          <button onClick={() => setMode('item')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'item' ? 'bg-purple-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>ITEM</button>
-          <button onClick={() => setMode('move')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'move' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`}>MOVE</button>
+          <button onClick={() => setMode('cursor')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'cursor' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Pan the workspace (C)">CURSOR</button>
+          <button onClick={() => setMode('remove')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'remove' ? 'bg-destructive text-destructive-foreground' : 'bg-secondary text-secondary-foreground'}`} title="Erase objects (R)">REMOVE</button>
+          <span className="mx-1 h-6 border-l border-border" aria-hidden="true" />
+          <span className="text-[9px] uppercase tracking-wider text-muted-foreground font-heading">Gameplay</span>
+          <button onClick={() => setMode('spawn')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'spawn' ? 'bg-green-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Set player spawn points (V)">SPAWN</button>
+          <button onClick={() => setMode('motion')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'motion' ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`} title="Configure moving platforms (T)">MOTION</button>
+          <button onClick={() => setMode('perimeter')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'perimeter' ? 'bg-red-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Configure KO boundaries (B)">KO PERIMETER</button>
+          <button onClick={() => setMode('camera')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'camera' ? 'bg-indigo-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Configure stage camera (K)">CAMERA</button>
+          <button onClick={() => setMode('hazard')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'hazard' ? 'bg-orange-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Place and configure hazards (H)">HAZARD</button>
+          <button onClick={() => setMode('item')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'item' ? 'bg-purple-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Place knockback items (I)">ITEM</button>
+          <button onClick={() => setMode('move')} className={`px-3 py-1 rounded font-heading text-xs ${mode === 'move' ? 'bg-cyan-600 text-white' : 'bg-secondary text-secondary-foreground'}`} title="Move selected stage objects (M)">MOVE</button>
           {mode === 'hazard' && (
             <div className="flex items-center gap-1 flex-wrap border border-border rounded-lg px-2 py-1">
               <span className="text-[10px] font-heading text-muted-foreground">TYPE:</span>
@@ -1195,7 +1119,7 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
               {motionPattern === 'chain' && <><span className="text-[10px] font-heading text-muted-foreground">LOOP</span><button onClick={()=>setMotionLoop(v=>!v)} className={`px-2 py-1 rounded text-[10px] border-2 ${motionLoop?'border-accent bg-accent/20':'border-border'}`}>{motionLoop?'ON ↻':'OFF'}</button><button onClick={()=>setMotionChain(c=>c.length>=10?c:[...c,makeMotionStep(motionDirection,motionDistance,motionSpeed*100)])} className="px-2 py-1 rounded text-[10px] bg-secondary">+ STEP</button><span className="text-[9px]">{motionChain.length}/10</span><button onClick={()=>setMotionChain(c=>c.length>1?c.slice(0,-1):c)} className="px-2 py-1 rounded text-[10px] bg-secondary">− STEP</button></>}
               <button onClick={()=>applyMotionToTarget(buildMotion(motionPattern,motionDirection,motionDistance,motionSpeed*100,motionLoop,motionChain))} disabled={!motionTarget} className="px-2 py-1 rounded text-[10px] bg-primary text-primary-foreground disabled:opacity-40">APPLY</button>
               <button onClick={()=>{if(motionTarget?.kind==='platform')setPlatforms(p=>p.map((q,i)=>i===motionTarget.index?{...q,move:null,motion:null}:q)); if(motionTarget?.kind==='hazard')setHazards(h=>h.map((q,i)=>i===motionTarget.index?{...q,move:null,motion:null}:q)); if(motionTarget?.kind==='freehand')setFreehandStrokes(st=>st.map((q,i)=>i===motionTarget.index?{...q,move:null,motion:null}:q));}} disabled={!motionTarget} className="px-2 py-1 rounded text-[10px] bg-destructive text-destructive-foreground disabled:opacity-40">CLEAR</button>
-              {motionTarget?.kind === 'platform' && <button onClick={()=>setPlatforms(p=>p.map((q,i)=>i===motionTarget.index?{...q,destroyable:!q.destroyable}:q))} className={`px-2 py-1 rounded text-[10px] border-2 ${platforms[motionTarget.index]?.destroyable ? 'border-accent bg-accent/20' : 'border-border'}`}>{platforms[motionTarget.index]?.destroyable ? 'DESTROY ON 💥' : 'DESTROY OFF'}</button>}
+              {motionTarget?.kind === 'platform' && <button onClick={()=>setPlatforms(p=>p.map((q,i)=>i===motionTarget.index?{...q,destroyable:!q.destroyable}:q))} className={`px-2 py-1 rounded text-[10px] border-2 ${platforms[motionTarget.index]?.destroyable ? 'border-accent bg-accent/20' : 'border-border'}`}>{platforms[motionTarget.index]?.destroyable ? 'DESTROY ON ' : 'DESTROY OFF'}</button>}
               <span className="text-[9px] text-muted-foreground">Chain steps are executed in order. Loop continues from the current endpoint instead of snapping back.</span>
             </div>
           )}
@@ -1221,13 +1145,13 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
           <button onClick={() => setShowGrid(g => !g)} className={`px-3 py-1 rounded font-heading text-xs ${showGrid ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>GRID: {showGrid ? 'ON' : 'OFF'}</button>
           <button onClick={() => setGridLock(g => !g)} className={`px-3 py-1 rounded font-heading text-xs ${gridLock ? 'bg-primary text-primary-foreground' : 'bg-secondary text-secondary-foreground'}`}>LOCK: {gridLock ? 'ON' : 'OFF'}</button>
           {material === 'conveyor' && (
-            <button onClick={() => setConveyorDir(d => -d)} className="px-3 py-1 rounded font-heading text-xs bg-accent text-accent-foreground">CONVEYOR: {conveyorDir > 0 ? <GameIcon emoji="→" size={14} /> : <GameIcon emoji="←" size={14} />}</button>
+            <button onClick={() => setConveyorDir(d => -d)} className="px-3 py-1 rounded font-heading text-xs bg-accent text-accent-foreground">CONVEYOR: {conveyorDir > 0 ? <GameIcon icon="arrowRight" size={14} /> : <GameIcon icon="info" size={14} />}</button>
           )}
           <button onClick={() => setPlatforms([{ x: 40, y: PLAY_H - 120, w: PLAY_W - 80, h: 40, material: 'normal' }, { x: PLAY_W / 2 - 160, y: PLAY_H / 2, w: 320, h: 18, material: 'normal' }])} className="px-3 py-1 bg-secondary text-secondary-foreground rounded font-heading text-xs">RESET</button>
           <button onClick={async () => {
             // Platforms/hazards/objects/spawns are stored in game coords (1280×720),
             // so no scaling is needed — they map 1:1 to the match canvas.
-            const stageData = { platforms: [...platforms.filter(p => !p?._freehandSegment), ...expandFreehandToPlatforms(freehandStrokes)], freehandStrokes, name: stageName || 'Custom Stage', emoji: stageEmoji, backdrop, killPerimeter: perimeter, stageCamera: { ...stageCamera, zoom: Number(stageCamera.zoom || 1), motion: cameraMotionEnabled ? buildMotion(cameraMotionPattern, cameraMotionDirection, cameraMotionDistance, cameraMotionSpeed, cameraMotionLoop, cameraMotionChain) : null }, cameraZoom: Number(stageCamera.zoom || 1), cameraMotion: cameraMotionEnabled ? buildMotion(cameraMotionPattern, cameraMotionDirection, cameraMotionDistance, cameraMotionSpeed, cameraMotionLoop, cameraMotionChain) : null, spawnPoints, hazards, objects, _editingIndex: editingIndex, downloaded: isDownloaded, originalOwnerId };
+            const stageData = { platforms: [...platforms.filter(p => !p?._freehandSegment), ...expandFreehandToPlatforms(freehandStrokes)], freehandStrokes, name: stageName || 'Custom Stage', icon: stageIcon, backdrop, killPerimeter: perimeter, stageCamera: { ...stageCamera, zoom: Number(stageCamera.zoom || 1), motion: cameraMotionEnabled ? buildMotion(cameraMotionPattern, cameraMotionDirection, cameraMotionDistance, cameraMotionSpeed, cameraMotionLoop, cameraMotionChain) : null }, cameraZoom: Number(stageCamera.zoom || 1), cameraMotion: cameraMotionEnabled ? buildMotion(cameraMotionPattern, cameraMotionDirection, cameraMotionDistance, cameraMotionSpeed, cameraMotionLoop, cameraMotionChain) : null, spawnPoints, hazards, objects, _editingIndex: editingIndex, downloaded: isDownloaded, originalOwnerId };
             onSave(stageData);
             // Auto-publish to world — only for stages you created (downloaded stages stay local)
             if (userId && !isDownloaded) {
@@ -1240,15 +1164,15 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
                   // Keep only the most-recently-updated record; update it and delete any older duplicates
                   existing.sort((a, b) => (b.updated_date || '').localeCompare(a.updated_date || ''));
                   const keep = existing[0];
-                  await entity.update(keep.id, { stage_data: stageData, backdrop, emoji: stageEmoji });
+                  await entity.update(keep.id, { stage_data: stageData, backdrop, icon: stageIcon });
                   for (const dup of existing.slice(1)) {
                     try { await entity.delete(dup.id); } catch (e) {}
                   }
                 } else {
-                  await entity.create({ owner_user_id: userId, owner_username: username, name: stageName || 'Custom Stage', description: '', emoji: stageEmoji, backdrop, stage_data: stageData });
+                  await entity.create({ owner_user_id: userId, owner_username: username, name: stageName || 'Custom Stage', description: '', icon: stageIcon, backdrop, stage_data: stageData });
                 }
                 sfx.purchaseSuccess();
-                setPublishStatus('Published to world! ✓');
+                setPublishStatus('Published to world! ');
               } catch (e) { setPublishStatus('Publish failed'); sfx.warning(); }
               setTimeout(() => setPublishStatus(''), 3000);
             } else if (isDownloaded) {
@@ -1281,8 +1205,10 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
           <input type="text" value={stageName} onChange={e => setStageName(e.target.value)} placeholder="Stage name" maxLength={20}
             className="px-2 py-1 bg-secondary text-secondary-foreground rounded text-xs font-body w-32" />
           <span className="text-[10px] font-heading text-muted-foreground">ICON:</span>
-          <input type="text" value={stageEmoji} onChange={e => setStageEmoji(e.target.value)} maxLength={2}
-            className="px-2 py-1 bg-secondary text-secondary-foreground rounded text-sm w-10 text-center" />
+          <GameIcon icon={stageIcon} size={16} className="text-accent" />
+          <select value={stageIcon} onChange={e => setStageIcon(e.target.value)} className="px-2 py-1 bg-secondary text-secondary-foreground rounded text-xs" aria-label="Stage icon">
+            <option value="map">Map</option><option value="flag">Flag</option><option value="layers">Layers</option><option value="flower">Flower</option><option value="game">Arena</option>
+          </select>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-[10px] font-heading text-muted-foreground">BACKDROP:</span>
@@ -1323,20 +1249,6 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
         className="border-2 border-border rounded-lg shadow-2xl w-full"
         style={{ cursor: mode === 'cursor' ? 'grab' : mode === 'remove' ? 'not-allowed' : mode === 'perimeter' ? 'ew-resize' : 'crosshair' }}
       />
-      <section className="bg-card border border-border rounded-xl p-3 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h3 className="font-heading text-xs text-accent">STAGE HIERARCHY · {stageHierarchy.length} OBJECTS</h3>
-          <input aria-label="Search stage objects" value={hierarchySearch} onChange={e => setHierarchySearch(e.target.value)} placeholder="Search objects…" className="bg-secondary text-foreground border border-border rounded px-2 py-1 text-xs min-w-36" />
-        </div>
-        {stageHierarchy.length === 0 ? <p className="text-xs text-muted-foreground">No matching objects. Place an object or clear the search.</p> :
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1 max-h-52 overflow-y-auto">
-            {stageHierarchy.map(item => {
-              const active = item.kind === 'spawn' ? (mode === 'spawn' && spawnSelect === item.index) : selectedEntities.some(sel => sel.kind === item.kind && sel.index === item.index);
-              return <button key={`${item.kind}-${item.index}`} onClick={() => { if (item.kind === 'spawn') { setMode('spawn'); setSpawnSelect(item.index); } else { setMode('select'); setSelectedEntities([{ kind: item.kind, index: item.index }]); setPasteArmed(false); } }} className={`text-left text-xs px-2 py-1.5 rounded border ${active ? 'border-accent bg-accent/15 text-foreground' : 'border-border bg-secondary/40 text-muted-foreground hover:text-foreground hover:border-primary/50'}`}>{item.label}</button>;
-            })}
-          </div>}
-      </section>
-
       <div className="bg-card border border-border rounded-xl p-3 text-[10px] text-muted-foreground font-body">
         <p className="font-heading text-accent text-xs mb-1">HOW TO USE</p>
         <p>• <b>ADD mode:</b> Click and drag on the canvas to draw a platform. A blue dotted line shows where the block will be placed — release to confirm.</p>
@@ -1344,15 +1256,15 @@ export default function StageEditor({ onSave, onBack, onDeleteStage, savedStages
         <p>• <b>Right-click:</b> Right-click anywhere on the canvas to instantly place a default-sized block (160×20) using the currently selected material.</p>
         <p>• <b>Grid toggle:</b> Turn the grid on/off for easier alignment.</p>
         <p>• <b>Grid Lock:</b> When ON, platforms snap to 40px grid lines for perfect symmetry.</p>
-        <p>• <b>Conveyor Direction:</b> When Conveyor material is selected, use the <GameIcon emoji="→" size={14} />/<GameIcon emoji="←" size={14} /> button to set push direction.</p>
+        <p>• <b>Conveyor Direction:</b> When Conveyor material is selected, use the <GameIcon icon="arrowRight" size={14} />/<GameIcon icon="info" size={14} /> button to set push direction.</p>
         <p>• <b>REMOVE mode:</b> Click on any platform to delete it.</p>
         <p>• <b>SEE STAGES tab:</b> View, edit, or delete your saved stages.</p>
         <p>• <b>Materials:</b> Ice = near-zero friction. Lava = fall through slowly, take damage, swim up. Water = fall through slowly, swim up. Bounce = launches you upward. Cloud = pass-through, no effect. Spike = damage + knockback. Conveyor = pushes you sideways (direction settable). Acid = damages + disables powers temporarily. Sand = slow to walk on. Quicksand = slowly sinks you. Snow = slowly sinks you, weak jumps. Tar = traps you until hit by an attack. Metal/Glass/Wood/Grass/Rubber/Crystal = normal solid.</p>
-        <p>• <b>Name & Icon:</b> Give your stage a name and pick an emoji icon — it shows in the map select screen.</p>
+        <p>• <b>Name & Icon:</b> Give your stage a name and choose a vector icon for the map select screen.</p>
         <p>• <b>Backdrop:</b> Choose from every real stage backdrop already built into Element 6.</p>
         <p>• You can save up to 10 custom stages (this includes stages you download from World Stages — downloads count toward the 10-slot limit).</p>
         <p>• <b>SPAWN mode:</b> Click on the canvas to place a spawn point for P1-P4. Use the P1/P2/P3/P4 buttons to select which player's spawn to move. Spawn points are saved with the stage.</p>
-        <p>• <b>MOTION mode:</b> Click any platform to make it move. Set the motion type (<GameIcon emoji="←" size={14} /> <GameIcon emoji="→" size={14} /> horizontal, <GameIcon emoji="↑" size={14} /> <GameIcon emoji="↓" size={14} /> vertical, or STATIC), then adjust SPEED and DISTANCE. A dashed gold line shows the platform's travel range. Click CLEAR to remove motion from the currently selected (orange box) platform. Moving platforms carry any fighter standing on them during a match. Use the DESTROY toggle to mark a platform as destructible — it shows a 💥 icon and crack overlay. Destructible platforms break when hit by attacks during matches and regenerate after 10 seconds.</p>
+        <p>• <b>MOTION mode:</b> Click any platform to make it move. Set the motion type (<GameIcon icon="info" size={14} /> <GameIcon icon="arrowRight" size={14} /> horizontal, <GameIcon icon="arrowUp" size={14} /> <GameIcon icon="arrowDown" size={14} /> vertical, or STATIC), then adjust SPEED and DISTANCE. A dashed gold line shows the platform's travel range. Click CLEAR to remove motion from the currently selected (orange box) platform. Moving platforms carry any fighter standing on them during a match. Use the DESTROY toggle to mark a platform as destructible — it shows a  icon and crack overlay. Destructible platforms break when hit by attacks during matches and regenerate after 10 seconds.</p>
         <p>• <b>HAZARD mode:</b> Pick a hazard type and click the canvas to place it. Hazards damage fighters during matches. Use REMOVE mode to delete placed hazards.</p>
         <p>• <b>Moving Saw motion:</b> With the Moving Saw type selected, use AXIS (←→ / ↑↓), SPD (speed), and RNG (travel range) to set how a newly placed saw moves. Click an existing saw to select it (orange) and edit its motion live. A dashed line shows the travel path.</p>
         <p>• <b>Portals:</b> Place portals in pairs — they auto-link (1&2, 3&4…). A random-colored dotted line connects each linked pair so you can track them. Fighters teleport between linked portals (1s cooldown).</p>

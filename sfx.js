@@ -7,7 +7,6 @@ class SfxManager {
   constructor() {
     this.volume = 0.35;
     this.gainNode = null;
-    this._lastUiEvent = Object.create(null);
   }
 
   init() {
@@ -30,14 +29,6 @@ class SfxManager {
   }
 
   _now() { return music.ctx ? music.ctx.currentTime : 0; }
-
-  _allowUi(event, minGapMs = 45) {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const last = this._lastUiEvent[event] || 0;
-    if (now - last < minGapMs) return false;
-    this._lastUiEvent[event] = now;
-    return true;
-  }
 
   _noise(duration, startTime, gainVal, filterFreq, filterType = 'highpass') {
     if (!music.ctx || !this.gainNode) return;
@@ -102,6 +93,31 @@ class SfxManager {
     this._noise(0.4, t + 0.02, 0.12, 6000, 'highpass');
   }
 
+  // Sport-specific actions: distinct timbres from combat hit sounds.
+  soccerKick(power = false) {
+    this.init();
+    const t = this._now();
+    this._noise(power ? 0.12 : 0.07, t, power ? 0.20 : 0.13, power ? 1200 : 1900, 'bandpass');
+    this._tone(power ? 105 : 145, t, power ? 0.12 : 0.075, 'sine', power ? 0.18 : 0.12, power ? 42 : 65);
+    this._tone(power ? 260 : 210, t + 0.015, 0.045, 'triangle', 0.07, power ? 120 : 100);
+  }
+  volleyballBump() {
+    this.init(); const t = this._now();
+    this._noise(0.045, t, 0.11, 2600, 'bandpass');
+    this._tone(210, t, 0.06, 'triangle', 0.11, 130);
+  }
+  volleyballSet() {
+    this.init(); const t = this._now();
+    this._tone(680, t, 0.06, 'sine', 0.08, 940);
+    this._noise(0.035, t + 0.01, 0.06, 3600, 'highpass');
+  }
+  volleyballSpike() {
+    this.init(); const t = this._now();
+    this._noise(0.11, t, 0.24, 900, 'lowpass');
+    this._tone(125, t, 0.12, 'square', 0.16, 38);
+    this._tone(390, t + 0.005, 0.045, 'triangle', 0.09, 150);
+  }
+
   jump() {
     this.init();
     const t = this._now();
@@ -132,13 +148,11 @@ class SfxManager {
 
   // ── UI / menu sound effects ──
   hover() {
-    if (!this._allowUi('hover', 70)) return;
     this.init();
     const t = this._now();
     this._tone(900, t, 0.03, 'sine', 0.04, 1100);
   }
   click() {
-    if (!this._allowUi('click', 35)) return;
     this.init();
     const t = this._now();
     this._tone(600, t, 0.04, 'square', 0.06, 400);

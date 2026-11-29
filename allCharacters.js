@@ -8,7 +8,6 @@ import { HEROES } from './heroes.js';
 import { VILLAINS } from './villains.js';
 import { GUARDIANS } from './guardians.js';
 import { OLD_GEN_CHARS, ERA_MAP, ERAS } from './eras.js';
-import { CROSSOVERS } from './crossovers.js';
 
 // Parse a character's raw name into a short display name and a full name.
 // G4 heroes: "Cobalt — Kenji Aoyama" → display "Cobalt", full "Kenji Aoyama"
@@ -51,29 +50,8 @@ const OLD_GEN_MAP = Object.fromEntries(OLD_GEN_NORMALIZED.map(c => [c.id, c]));
 // Mark Gen V chars with era g5
 const G5_CHARS = [...HEROES, ...VILLAINS, ...GUARDIANS].map(c => ({ ...c, era: c.era || 'g5' }));
 
-// Crossover characters — each crossover becomes a standalone playable character
-// derived from its base character, with the crossover's colors and name.
-const BASE_CHARS = [...G5_CHARS, ...OLD_GEN_NORMALIZED];
-const BASE_CHARS_MAP = Object.fromEntries(BASE_CHARS.map(c => [c.id, c]));
-const CROSSOVER_CHARS = CROSSOVERS.map(cx => {
-  const base = BASE_CHARS_MAP[cx.charId];
-  if (!base) return null;
-  return {
-    ...base,
-    id: cx.id,
-    name: cx.name,
-    color: cx.colorMap.primary,
-    secondaryColor: cx.colorMap.secondary,
-    baseCharId: cx.charId,
-    isCrossover: true,
-    crossoverId: cx.id,
-    title: cx.origin,
-    era: base.era || 'g5',
-  };
-}).filter(Boolean);
-
 // The master roster — every playable character in the game.
-export const ALL_CHARS = [...BASE_CHARS, ...CROSSOVER_CHARS];
+export const ALL_CHARS = [...BASE_CHARS];
 
 export const ALL_CHARS_MAP = Object.fromEntries(ALL_CHARS.map(c => [c.id, c]));
 

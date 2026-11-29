@@ -143,7 +143,6 @@ const ALL_STAGE_MAPS = [
   { id: 'skycitadel',      name: 'Sky Citadel',         skyTop: '#001530', skyBot: '#3366BB', groundColor: '#4488CC', accentColor: '#AAEEFF' },
   { id: 'colossalcoliseum', name: 'Colossal Coliseum', skyTop: '#1a0005', skyBot: '#660022', groundColor: '#881133', accentColor: '#FFAA44' },
   { id: 'infiniteexpanse',  name: 'Infinite Expanse',   skyTop: '#000510', skyBot: '#100030', groundColor: '#200050', accentColor: '#8844FF' },
-  { id: 'opalcave',         name: 'Opal Cave',          skyTop: '#1a0a2a', skyBot: '#2a1a4a', groundColor: '#3a2a5a', accentColor: '#77ddbb' },
   // ── 20 NEW STAGES: Gen 1 heroes, Gen 5 heroes, lore locations ──
   { id: 'g1_thunder_peak',  name: "Thunder's Peak",     skyTop: '#1a1a00', skyBot: '#3a3a10', groundColor: '#4a4a20', accentColor: '#FFD700' },
   { id: 'g1_inferno_realm', name: 'Inferno Realm',      skyTop: '#1a0500', skyBot: '#440a00', groundColor: '#661500', accentColor: '#FF6600' },

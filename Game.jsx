@@ -80,7 +80,6 @@ import { ERAS } from './eras.js';
 import { charPrice } from './charPrices.js';
 import { getAccessory, accessoriesFor, isAccessoryCompatible, ACCESSORIES } from './cosmetics.js';
 import { getSkin, skinsForChar, SKINS } from './skins.js';
-import { CROSSOVERS, getCrossover } from './crossovers.js';
 import { getKillFX, KILL_FX as KILL_FX_LIST } from './killFX.js';
 import { getShikigami } from './shikigami.js';
 import { getMovementTrail } from './movementTrails.js';
@@ -166,7 +165,7 @@ function loadProgress() {
     // unscoped key, which may contain data from an account used on this device.
     const saved = localStorage.getItem('element6_progress_guest');
     if (saved) {
-      const p = { ...DEFAULT_PROGRESS, ...JSON.parse(saved) };
+      const p = sanitizeRetiredCrossoverProgress({ ...DEFAULT_PROGRESS, ...JSON.parse(saved) });
       // Auto-delete duplicate items everywhere
       p.unlockedIds = [...new Set(p.unlockedIds || [])];
       p.ownedAccessories = [...new Set(p.ownedAccessories || [])];
@@ -174,10 +173,11 @@ function loadProgress() {
       p.ownedKillFX = [...new Set(p.ownedKillFX || [])];
       p.ownedPacks = [...new Set(p.ownedPacks || [])];
       p.ownedTitles = [...new Set(p.ownedTitles || [])];
-      // Retired crossover content: strip legacy purchases and playable IDs safely.
+      p.ownedCrossovers = [...new Set(p.ownedCrossovers || [])];
+      // Retire legacy crossover ownership/equipment without unlocking crossover IDs.
+      p.unlockedIds = [...new Set((p.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
       p.ownedCrossovers = [];
       p.equippedCrossovers = {};
-      p.unlockedIds = [...new Set((p.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
       p.ownedShikigami = [...new Set(p.ownedShikigami || [])];
       p.ownedTrails = [...new Set(p.ownedTrails || [])];
       p.equippedMovementTrails = p.equippedMovementTrails || {};
@@ -207,7 +207,17 @@ async function _doCloudSave(prog, ownerId) {
   }
 }
 
+function sanitizeRetiredCrossoverProgress(prog) {
+  const cleaned = { ...(prog || {}) };
+  cleaned.unlockedIds = [...new Set((cleaned.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
+  cleaned.ownedCrossovers = [];
+  cleaned.equippedCrossovers = {};
+  return cleaned;
+}
+
+
 function saveProgress(prog) {
+  prog = sanitizeRetiredCrossoverProgress(prog);
   const ownerId = getCloudSaveOwner();
   // Never persist the previous account's in-memory state under a new account
   // while the authoritative account snapshot is still loading.
@@ -445,11 +455,7 @@ export default function Game() {
         if (cancelled || generation !== loadGeneration || getCloudSaveOwner() !== userId) return;
         const accountCache = readAccountCache(userId);
         const snapshot = cloudProgress || accountCache;
-        const merged = { ...DEFAULT_PROGRESS, ...(snapshot || {}) };
-        // Normalize legacy cloud/account data after crossover retirement.
-        merged.ownedCrossovers = [];
-        merged.equippedCrossovers = {};
-        merged.unlockedIds = [...new Set((merged.unlockedIds || []).filter(id => !String(id).startsWith('crossover_')))];
+        const merged = sanitizeRetiredCrossoverProgress({ ...DEFAULT_PROGRESS, ...(snapshot || {}) });
         setProgress(merged);
         if (snapshot) {
           try { localStorage.setItem(`element6_progress_${userId}`, JSON.stringify(merged)); } catch {}
@@ -1034,29 +1040,6 @@ export default function Game() {
       console.warn('[Element 6] Profile title update failed:', error?.message || error);
       return false;
     }
-  };
-
-  // Crossover buy/equip — crossovers are thematic cosmetic skins
-  const buyCrossover = (crossoverId) => {
-    setProgress(prev => {
-      if ((prev.ownedCrossovers || []).includes(crossoverId)) return prev;
-      const cx = getCrossover(crossoverId);
-      if (!cx) return prev;
-      if ((prev.coins || 0) < cx.price) return prev;
-      const next = { ...prev, coins: prev.coins - cx.price, ownedCrossovers: [...(prev.ownedCrossovers || []), crossoverId], unlockedIds: [...new Set([...(prev.unlockedIds || []), crossoverId])] };
-      saveProgress(next);
-      return next;
-    });
-  };
-  const equipCrossover = (charId, crossoverId) => {
-    setProgress(prev => {
-      const eq = { ...(prev.equippedCrossovers || {}) };
-      if (crossoverId) eq[charId] = crossoverId; else delete eq[charId];
-      const next = { ...prev, equippedCrossovers: eq };
-      saveProgress(next);
-      return next;
-    });
-    sfx.click();
   };
 
   // Shikigami — purely cosmetic floating companions (per-character equip)
